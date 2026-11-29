@@ -570,6 +570,10 @@
     <string name="setup_step_pair_desc">Open Wireless debugging and tap “Pair device with pairing code”. Keep that dialog open and enter the six-digit code in Jiumi\'s notification.</string>
     <string name="setup_start">Get started</string>
     <string name="action_done">Done</string>
+    <string name="setup_step_pair_trusted_desc">Paired with Android. Jiumi uses the saved pairing to connect to Wireless debugging.</string>
+    <string name="pairing_retry_connection">Retry connection</string>
+    <string name="pairing_copy_diagnostics">Copy pairing diagnostics</string>
+    <string name="pairing_diagnostics_copied">Pairing diagnostics copied</string>
     <string name="action_start_pairing">Start pairing</string>
     <string name="pairing_in_app_code_label">6-digit pairing code</string>
     <string name="pairing_options">Other ways to pair</string>

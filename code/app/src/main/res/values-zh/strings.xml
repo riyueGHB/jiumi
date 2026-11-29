@@ -562,6 +562,10 @@
     <string name="setup_step_pair_desc">打开「无线调试」，点「使用配对码配对设备」；弹窗别关，在揪咪的通知里输入 6 位配对码。</string>
     <string name="setup_start">开始使用</string>
     <string name="action_done">完成</string>
+    <string name="setup_step_pair_trusted_desc">已和系统配对。揪咪会使用已保存的配对连接无线调试通道。</string>
+    <string name="pairing_retry_connection">重试连接</string>
+    <string name="pairing_copy_diagnostics">复制配对诊断</string>
+    <string name="pairing_diagnostics_copied">已复制配对诊断</string>
     <string name="action_start_pairing">开始配对</string>
     <string name="pairing_in_app_code_label">6 位配对码</string>
     <string name="pairing_options">其他配对方式</string>

@@ -103,9 +103,18 @@ fun SetupScreen(
     val network = method == com.ybblab.jiumi.access.AccessMethod.NETWORK
     val checkingNetwork = network && networkCheck.result == null
     if (network) LaunchedEffect(Unit) { controller.ensureNetworkAdbChecked() }
-    val paired = if (network) networkCheck.result is NetworkAdb.Result.Ready else state.ready
-    val inFlow = method == com.ybblab.jiumi.access.AccessMethod.WIRELESS && state.pairingState in setOf(PairingState.DISCOVERING, PairingState.AWAITING_CODE, PairingState.PAIRING,
-        PairingState.CONNECTING)
+    val wireless = method == com.ybblab.jiumi.access.AccessMethod.WIRELESS
+    val trusted = wireless && state.trust == PairingTrustState.PAIRED
+    val connecting = wireless && state.pairingState == PairingState.CONNECTING
+    val connectionFailed = trusted && state.pairingFailure != null
+    val paired = when {
+        network -> networkCheck.result is NetworkAdb.Result.Ready
+        wireless -> trusted && !connecting && !connectionFailed
+        else -> state.ready
+    }
+    val inFlow = wireless && state.pairingState in setOf(
+        PairingState.DISCOVERING, PairingState.AWAITING_CODE, PairingState.PAIRING, PairingState.CONNECTING
+    )
     // Read again whenever the user comes back from the system's pages.
     var refresh by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current
@@ -163,17 +172,27 @@ fun SetupScreen(
         com.ybblab.jiumi.access.AccessMethod.WIRELESS -> listOf(
             Step(R.string.setup_step_notify_title, R.string.setup_step_notify_desc,
                 if (askedNotifications) R.string.setup_step_notify_settings else R.string.setup_step_notify_action,
-                done = notifications || paired) {
+                done = notifications || trusted) {
                 if (askedNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) openAppSettings(context)
                 else notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             },
             Step(R.string.setup_step_developer_title, R.string.setup_step_developer_desc,
-                R.string.setup_step_developer_action, done = developer || paired) {
+                R.string.setup_step_developer_action, done = developer || trusted) {
                 openAboutPhone(context)
             },
-            Step(R.string.setup_step_pair_title, R.string.setup_step_pair_desc,
-                if (inFlow) R.string.action_open_wireless_debugging else R.string.action_start_pairing, done = paired) {
-                if (inFlow) onOpenWirelessDebugging() else onPair()
+            Step(R.string.setup_step_pair_title,
+                if (trusted) R.string.setup_step_pair_trusted_desc else R.string.setup_step_pair_desc,
+                when {
+                    connecting -> R.string.pairing_connecting
+                    connectionFailed -> R.string.pairing_retry_connection
+                    inFlow -> R.string.action_open_wireless_debugging
+                    else -> R.string.action_start_pairing
+                }, done = paired) {
+                when {
+                    connectionFailed -> controller.retryWirelessConnection()
+                    inFlow -> onOpenWirelessDebugging()
+                    else -> onPair()
+                }
             }
         )
     }
@@ -192,7 +211,7 @@ fun SetupScreen(
             // navigation bar inset once for both.
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
                 if (current < 0) BottomAction(stringResource(R.string.setup_start), onClick = onDone)
-                else BottomAction(stringResource(steps[current].action), enabled = !checkingRoot && !checkingNetwork) {
+                else BottomAction(stringResource(steps[current].action), enabled = !checkingRoot && !checkingNetwork && !connecting) {
                     opened = null; steps[current].run()
                 }
                 PrivacyNote()
@@ -261,11 +280,17 @@ fun SetupScreen(
                                         color = StatusWarning, modifier = Modifier.padding(top = 8.dp))
                                 }
                             }
-                            if (i == steps.lastIndex && method == com.ybblab.jiumi.access.AccessMethod.WIRELESS) state.pairingFailure?.let {
+                            if (i == steps.lastIndex && wireless) state.pairingFailure?.let {
                                 Text(stringResource(it.messageRes()), style = MaterialTheme.typography.bodySmall,
                                     color = StatusWarning, modifier = Modifier.padding(top = 8.dp))
+                                CopyPairingDiagnostics(controller)
+                                if (connectionFailed) {
+                                    TextButton(onClick = onOpenWirelessDebugging) {
+                                        Text(stringResource(R.string.action_open_wireless_debugging))
+                                    }
+                                }
                             }
-                            if (i == steps.lastIndex && method == com.ybblab.jiumi.access.AccessMethod.WIRELESS && !paired) {
+                            if (i == steps.lastIndex && wireless && !trusted) {
                                 OtherWayEntry(onOpenPairingOptions)
                             }
                         }

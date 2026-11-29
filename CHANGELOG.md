@@ -4,6 +4,13 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.7.2] - 2026-11-29
+
+- Fixed wireless debugging pairing on Android 11 when a valid code would still fail.
+- Jiumi looks for the wireless debugging connection port during pairing to improve the connection that follows.
+- Fixed a case where pairing codes submitted from notifications could be lost. You can now retry the connection from split screen, a floating window, or the Quick Settings tile.
+- Error messages distinguish pairing failure, a missing connection port, and a failed connection to a discovered port. You can also copy pairing diagnostics.
+
 ## [0.7.1] - 2026-11-27
 
 - Improved Shizuku startup messages. Jiumi identifies failures in the connection, authorization, helper service, or monitor startup.

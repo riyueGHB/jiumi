@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ybblab.jiumi.MonitorController
 import com.ybblab.jiumi.R
+import com.ybblab.jiumi.adb.AirModePairingManager.PairingInput
 import com.ybblab.jiumi.adb.AirModePairingManager.PairingState
 import com.ybblab.jiumi.adb.AirModePairingManager.PairingTrustState
 import com.ybblab.jiumi.adb.messageRes
@@ -115,6 +117,18 @@ internal fun PairingCodePad(controller: MonitorController, onDone: (() -> Unit)?
                 color = if (failure == null) Ink.secondary else StatusWarning,
                 modifier = Modifier.weight(1f)
             )
+        }
+        if (failure != null && !working) {
+            when {
+                paired -> TextButton(onClick = controller::retryWirelessConnection) {
+                    Text(stringResource(R.string.pairing_retry_connection))
+                }
+                state.trust == PairingTrustState.PAIRING_REQUIRED && pairing == PairingState.IDLE ->
+                    TextButton(onClick = { controller.startPairing(PairingInput.APP) }) {
+                        Text(stringResource(R.string.pairing_required))
+                    }
+            }
+            CopyPairingDiagnostics(controller)
         }
         if (paired && !working) return@Column
 

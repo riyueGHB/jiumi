@@ -32,22 +32,27 @@ class AirAdbClient(
     @Volatile private var connected = false
     // Serialize streams on the shared socket so one command cannot consume another command's packets.
     private val shellLock = Any()
+    internal var onConnectStage: (String) -> Unit = {}
+    internal var probeSocketTimeoutMs: Int? = null
 
     fun connect() {
         if (connected) return
+        onConnectStage("adb_tcp")
+        val readTimeout = probeSocketTimeoutMs ?: if (legacyOnly) 1_500 else READ_TIMEOUT_MS
         val tcpSocket = socket.also {
             it.tcpNoDelay = true
-            it.connect(InetSocketAddress(host, port), if (legacyOnly) 750 else CONNECT_TIMEOUT_MS)
+            it.connect(InetSocketAddress(host, port), probeSocketTimeoutMs ?: if (legacyOnly) 750 else CONNECT_TIMEOUT_MS)
             // Give the socket a read timeout. On a half-open connection (the peer's Wi-Fi dropped or it slept without sending RST),
             // readFully without one blocks until the OS-level TCP timeout (minutes). That was the real cause of background work
             // being "very slow and mostly failing" (a single screenshot or injection hung for 6 minutes until the wall timeout).
             // With soTimeout set, any stuck read throws SocketTimeoutException within seconds; the caller then
             // marks the shell down and reconnects, so the loop is never hung forever by one read.
-            it.soTimeout = if (legacyOnly) 1_500 else READ_TIMEOUT_MS
+            it.soTimeout = readTimeout
         }
         inputStream = DataInputStream(tcpSocket.inputStream)
         outputStream = DataOutputStream(tcpSocket.outputStream)
 
+        onConnectStage("adb_protocol")
         writeMessage(A_CNXN, A_VERSION, A_MAXDATA, "host::features=shell_v2".adbPayload())
         var message = readMessage()
         if (requireTls && message.command != A_STLS) {
@@ -57,15 +62,17 @@ class AirAdbClient(
             A_STLS -> {
                 if (legacyOnly) error("Expected a classic ADB port")
                 writeMessage(A_STLS, A_VERSION, 0, null)
+                onConnectStage("adb_tls")
                 val sslSocket = adbKey.sslContext.socketFactory
                     .createSocket(tcpSocket, host, port, true) as SSLSocket
                 tlsSocket = sslSocket
-                sslSocket.soTimeout = READ_TIMEOUT_MS
+                sslSocket.soTimeout = readTimeout
                 try {
                     sslSocket.startHandshake()
                     inputStream = DataInputStream(sslSocket.inputStream)
                     outputStream = DataOutputStream(sslSocket.outputStream)
                     // TLS 1.3 can deliver a client-certificate rejection on the first read.
+                    onConnectStage("adb_authorization")
                     message = readMessage()
                 } catch (error: SSLException) {
                     if (AirAdbConnectionFailurePolicy.isExplicitTlsAuthorizationRejection(error)) {
@@ -78,6 +85,7 @@ class AirAdbClient(
                 }
             }
             A_AUTH -> {
+                onConnectStage("adb_authorization")
                 message = authenticate(message)
             }
         }
@@ -88,6 +96,7 @@ class AirAdbClient(
             throw IllegalStateException("ADB connection failed: command=${message.command}")
         }
         tcpSocket.soTimeout = READ_TIMEOUT_MS
+        tlsSocket?.soTimeout = READ_TIMEOUT_MS
         connected = true
     }
 
