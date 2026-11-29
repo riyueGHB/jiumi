@@ -1,5 +1,5 @@
 {
-  "comment": "Report taxonomy. groups: first-level kinds of personal information, in display order, each with the symbol the app shows and its second-level categories. categories: ops are AppOps operations the monitor watches; calls are system-service methods it traces, as Interface.method or Interface.* (AIDL short interface name), or content-provider operations as ContentProvider@<host process>.<operation>; recordedAs lists categories whose AppOps records count as the system having recorded such a call (default: the category itself). A traced call in a category the system records (one with ops, or with recordedAs) is shown only when the system recorded the caller reaching one of those categories around then. Binder tracing observes requests without their outcomes. providerOperations names the binder transaction codes of IContentProvider. Entries unknown to a given Android release, and provider hosts absent on a device, are skipped. checkedOps: operations the system also notes when it only checks an app's rights while serving something else (the overlay grant before letting an app start an activity or a foreground service from the background; usage access when an app queries its own traffic or usage; all-files access before falling back to the media permissions); a refusal noted for them says nothing about what the app asked for, so refusals of these are not shown, and the long-term counts of their refusals are left out. activeOnlyOps: operations whose use is only the time the system marks them active (an overlay window on screen); their plain notes are checks and are left out, as are their long-term counts. Refusals of a maker's own operations, whose meaning is not published, are left out of the counts as well. callConfirmedOps: operations the system notes whenever it checks an app's rights, including while the app reads only its own data (usage access is checked when an app queries its own traffic); a note says what the app may read, not what it read, so it counts as use only when a traced call of the same category from the same app falls within a minute of it.",
+  "comment": "Report taxonomy. groups: first-level kinds of personal information, in display order, each with the symbol the app shows and its second-level categories. categories: ops are AppOps operations the monitor watches; calls are system-service methods it traces, as Interface.method or Interface.* (AIDL short interface name), or content-provider operations as ContentProvider@<host process>.<operation>; recordedAs lists categories whose AppOps records count as the system having recorded such a call (default: the category itself). A traced call in a category the system records (one with ops, or with recordedAs) is shown only when the system recorded the caller reaching one of those categories around then. Binder tracing observes requests without their outcomes. providerOperations names the binder transaction codes of IContentProvider. Entries unknown to a given Android release, and provider hosts absent on a device, are skipped. checkedOps: operations the system also notes when it only checks an app's rights while serving something else (the overlay grant before letting an app start an activity or a foreground service from the background; usage access when an app queries its own traffic or usage; all-files access before falling back to the media permissions); a refusal noted for them says nothing about what the app asked for, so refusals of these are not shown, and the long-term counts of their refusals are left out. activeOnlyOps: operations whose use is only the time the system marks them active (an overlay window on screen); their plain notes are checks and are left out, as are their long-term counts. Refusals of a maker's own operations, whose meaning is not published, are left out of the counts as well. callConfirmedOps: operations the system notes whenever it checks an app's rights, including while the app reads only its own data (usage access is checked when an app queries its own traffic); a note says what the app may read, not what it read, so it counts only up to the number of requests it can be matched with. projectionOp: its category is recorded through the projection service; permission notes and totals do not count. companionNotes: each key is the operation to keep when the listed companion operations are recorded together. Coarse history uses the lower bound for potentially overlapping counts.",
   "providerOperations": {
     "1": "query",
     "3": "insert",
@@ -157,8 +157,7 @@
     {
       "id": "location_continuous",
       "ops": [
-        "android:monitor_location",
-        "android:monitor_location_high_power"
+        "android:monitor_location"
       ],
       "calls": [
         "ILocationManager.registerLocationListener",
@@ -666,9 +665,16 @@
     "android:manage_external_storage"
   ],
   "activeOnlyOps": [
-    "android:system_alert_window"
+    "android:system_alert_window",
+    "android:monitor_location"
   ],
   "callConfirmedOps": [
     "android:get_usage_stats"
-  ]
+  ],
+  "projectionOp": "android:project_media",
+  "noteMatchMs": 250,
+  "companionNotes": {
+    "android:wifi_scan": ["android:fine_location", "android:coarse_location"],
+    "android:bluetooth_scan": ["android:fine_location", "android:coarse_location"]
+  }
 }

@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Local record of observed accesses and process starts. Nothing leaves the device.
  *
- * source: "live" (watched note) or "active" (watched start/stop session), captured by the monitor; or
+ * source: "live" (watched note), "active" (AppOps session) or "projection" (projection service), captured by the monitor; or
  * "system", read from the system's own per-access record, which also covers time the monitor was not
  * running. ("history" marks rows of an earlier import, which reports leave out.)
  */
@@ -392,12 +392,12 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }, SQLiteDatabase.CONFLICT_IGNORE) != -1L
 
     /** Closes the newest open session of the same operation and caller. */
-    fun closeSession(db: SQLiteDatabase, op: String, uid: Int, pkg: String?, attr: String?, end: Long) {
+    fun closeSession(db: SQLiteDatabase, source: String, op: String, uid: Int, pkg: String?, attr: String?, end: Long) {
         db.execSQL(
             """UPDATE access SET end_t = ? WHERE rowid = (
-                SELECT rowid FROM access WHERE source = 'active' AND op = ? AND uid = ? AND pkg IS ? AND attr IS ?
+                SELECT rowid FROM access WHERE source = ? AND op = ? AND uid = ? AND pkg IS ? AND attr IS ?
                 AND end_t = t AND t BETWEEN ? AND ? ORDER BY t DESC LIMIT 1)""",
-            arrayOf<Any?>(end, op, uid, pkg, attr, exclusions.resumedAt(uid, pkg, end), end)
+            arrayOf<Any?>(end, source, op, uid, pkg, attr, exclusions.resumedAt(uid, pkg, end), end)
         )
     }
 
@@ -436,7 +436,7 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
      * saw while it ran; [SystemRecord] keeps one row per access. The monitor's rows that may cover
      * a record row near either end are read as well, then left out of the result.
      */
-    fun accesses(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Access> {
+    fun accesses(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null, activeOnlyOps: Set<String> = emptySet()): List<Access> {
         val (lo, hi) = SystemRecord.monitorWindow(from, to)
         val where = "t >= ? AND t <= ?" + if (uid == null) "" else " AND uid = ?"
         val args = listOfNotNull((lo - LONGEST_MONITOR_ROW_MS).toString(), hi.toString(), uid?.toString()).toTypedArray()
@@ -454,7 +454,9 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
             }
         }
         val allowed = read.filterNot { exclusions.hides(it.uid, it.pkg) }
-        val monitor = allowed.filter { it.source != "system" && maxOf(it.t, it.end) >= lo }
+        val monitor = allowed.filter {
+            it.source != "system" && maxOf(it.t, it.end) >= lo && (it.op !in activeOnlyOps || it.source == "active")
+        }
         return SystemRecord.withoutRepeats(allowed.filter { it.t in from..to }, monitor)
     }
 

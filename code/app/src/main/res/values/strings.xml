@@ -120,7 +120,7 @@
     <string name="cat_calendar_write">Change calendar</string>
     <string name="cat_camera">Use the camera</string>
     <string name="cat_microphone">Record with the microphone</string>
-    <string name="cat_screen_capture">Record or cast the screen</string>
+    <string name="cat_screen_capture">Start a screen projection session</string>
     <string name="cat_photos">Read photos</string>
     <string name="cat_videos">Read videos</string>
     <string name="cat_audio_files">Read audio files</string>
@@ -304,7 +304,7 @@
     <string name="catd_calendar_write">Adds, changes or deletes calendar events.</string>
     <string name="catd_camera">Opens the camera.</string>
     <string name="catd_microphone">Opens the microphone to record sound.</string>
-    <string name="catd_screen_capture">Records or casts the screen; everything shown on it is captured.</string>
+    <string name="catd_screen_capture">Starts a session that can record or mirror screen content. Jiumi observes session changes reported by Android.</string>
     <string name="catd_photos">Reads photos on the phone through the photos permission.</string>
     <string name="catd_videos">Reads videos on the phone through the videos permission.</string>
     <string name="catd_audio_files">Reads audio files on the phone through the audio permission.</string>
@@ -406,7 +406,7 @@
     <string name="act_write_calendar">Change the calendar</string>
     <string name="act_camera">Use the camera</string>
     <string name="act_record_audio">Record with the microphone</string>
-    <string name="act_project_media">Capture the screen</string>
+    <string name="act_project_media">Start screen projection</string>
     <string name="act_read_media_images">Read photos</string>
     <string name="act_read_media_video">Read videos</string>
     <string name="act_read_media_audio">Read audio</string>
@@ -448,7 +448,7 @@
     <string name="section_system_counts">Counts in the permission usage record</string>
     <string name="system_counts_row">In front ×%1$s · in the background ×%2$s</string>
     <string name="system_counts_row_refused">In front ×%1$s · in the background ×%2$s · refused ×%3$s</string>
-    <string name="system_counts_note">The permission usage record\'s count of this app\'s access, including time before monitoring began and parts of the system Jiumi can\'t watch live. It has only how often, not when; background means not in use, as elsewhere in Jiumi. Older counts are kept in longer stretches, so a range\'s edges are approximate.</string>
+    <string name="system_counts_note">These counts come from Android\'s permission usage records and include periods when Jiumi could not observe activity live. Where permission counts may overlap in the same period, Jiumi shows a lower bound. Android keeps totals for each period, and older periods are longer. Background means the app was out of use.</string>
     <string name="section_wakeups">Waking the phone</string>
     <string name="wakeups_total">Woke the phone %1$s times</string>
     <string name="wakeups_since_boot">Since the phone started, %1$s ago</string>

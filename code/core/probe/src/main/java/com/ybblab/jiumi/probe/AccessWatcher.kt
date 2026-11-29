@@ -32,6 +32,23 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
         context.checkSelfPermission(WATCH_APPOPS) == PackageManager.PERMISSION_GRANTED
     private var polledOps: Array<String> = emptyArray()
     private var polls: AccessPolls? = null
+    private var projectionOp: String? = null
+    private var projection = ProjectionPoll()
+    private val pollProjection = object : Runnable {
+        override fun run() {
+            val op = projectionOp ?: return
+            runCatching {
+                val result = Shell.run(listOf("dumpsys", "-t", "1", "media_projection"), timeoutMs = 2_000)
+                if (result.exitCode == 0 && !result.truncated) {
+                    val now = System.currentTimeMillis()
+                    projection.update(result.output).forEach { (owner, started) ->
+                        active(op, owner.uid, owner.pkg, null, started, now, kind = "projection")
+                    }
+                }
+            }.onFailure { ProbeMain.log("projection poll failed: ${it.javaClass.simpleName}") }
+            handler.postDelayed(this, POLL_MS)
+        }
+    }
     private val poll = object : Runnable {
         override fun run() {
             val current = polls ?: return
@@ -68,11 +85,20 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
             "active=${if (active == null) "poll" else "watch"}")
     }
 
+    fun watchProjection(op: String?) = handler.post {
+        if (finishing || projectionOp == op) return@post
+        handler.removeCallbacks(pollProjection)
+        projectionOp = op
+        projection = ProjectionPoll()
+        if (op != null) handler.post(pollProjection)
+    }
+
     fun finishRecording() {
         val drained = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<Result<Unit>>()
         check(handler.post {
             finishing = true
+            handler.removeCallbacks(pollProjection)
             result.set(runCatching { stop() })
             drained.countDown()
         })
@@ -121,10 +147,12 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
         return listener
     }
 
-    private fun active(op: String, uid: Int, pkg: String?, attribution: String?, active: Boolean, t: Long) {
+    private fun active(
+        op: String, uid: Int, pkg: String?, attribution: String?, active: Boolean, t: Long, kind: String = "active"
+    ) {
         if (finishing || spool.exclusions.blocks(uid, pkg, t)) return
         record(JSONObject()
-            .put("kind", "active")
+            .put("kind", kind)
             .put("t", t)
             .put("op", op)
             .put("uid", uid)
@@ -132,7 +160,7 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
             .put("attr", attribution)
             .put("active", active)
             // A start carries the state AppOps recorded; an end, the state at the time it ended.
-            .put("state", if (active) states.accessState(op, uid, pkg, t) else states.stateAt(uid, t))
+            .put("state", if (active && kind == "active") states.accessState(op, uid, pkg, t) else states.stateAt(uid, t))
             .put("screen", states.screenAt(t)))
     }
 

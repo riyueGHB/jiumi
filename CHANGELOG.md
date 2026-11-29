@@ -4,6 +4,13 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.7.3] - 2026-11-29
+
+- Continuous location sessions count once. Observed location updates are still recorded separately.
+- Duplicate records of the same activity are combined to reduce inflated Wi-Fi, Bluetooth, and location counts.
+- Screen recording and casting counts reflect observed session starts. Short sessions between checks may be missed.
+- Existing activity totals are recalculated, with the original data retained.
+
 ## [0.7.2] - 2026-11-29
 
 - Fixed wireless debugging pairing on Android 11 when a valid code would still fail.

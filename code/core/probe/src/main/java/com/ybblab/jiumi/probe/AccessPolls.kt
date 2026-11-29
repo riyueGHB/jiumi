@@ -98,8 +98,9 @@ internal class AccessPolls(
     private fun newer(key: Key, flags: Int, kind: Int, t: Long): Boolean {
         if (t <= 0) return false
         val slot = key to (flags * 2 + kind)
-        val previous = seen.put(slot, t)
-        return t > since && (previous == null || t > previous)
+        if (t <= (seen[slot] ?: since)) return false
+        seen[slot] = t
+        return true
     }
 
     companion object {

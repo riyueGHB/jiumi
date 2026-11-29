@@ -18,7 +18,13 @@ class AccessRules(
     /** Operations used only while the system marks them active; their plain notes are checks. */
     val activeOnlyOps: Set<String> = emptySet(),
     /** Operations whose notes count as use only beside a traced call of the same category; see [callConfirmedOps]. */
-    val callConfirmedOps: Set<String> = emptySet()
+    val callConfirmedOps: Set<String> = emptySet(),
+    /** A projection is observed in the projection service, independently of AppOps. */
+    val projectionOp: String? = null,
+    /** An operation and its companion permission notes, when recorded together. */
+    val companionNotes: Map<String, Set<String>> = emptyMap(),
+    /** Timestamp tolerance for matching AppOps observations of one use. */
+    val noteMatchMs: Long = 0
 ) {
     data class Category(val id: String, val ops: List<String>, val calls: List<String>, val recordedAs: List<String>)
     /** [icon] names the group's symbol in the app. */
@@ -48,7 +54,8 @@ class AccessRules(
     }
 
     fun monitorConfig(callTracing: Boolean, spoolLimitMb: Int, exclusions: JSONArray): String = JSONObject()
-        .put("ops", JSONArray(ops))
+        .put("ops", JSONArray(ops.filterNot { it == projectionOp }))
+        .put("projectionOp", projectionOp)
         .put("calls", JSONObject().put("enabled", callTracing).put("methods", JSONArray(calls))
             .put("providerOperations", JSONObject(providerOperations.mapKeys { it.key.toString() })))
         .put("network", JSONObject().put("enabled", true).put("intervalMs", CONNECTION_POLL_MS).put("packets", true))
@@ -69,6 +76,7 @@ class AccessRules(
             val list = root.getJSONArray("categories")
             fun JSONObject.strings(key: String) = optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
             val groups = root.optJSONArray("groups") ?: JSONArray()
+            val companionNotes = root.optJSONObject("companionNotes")
             return AccessRules(
                 (0 until list.length()).map { i ->
                     val item = list.getJSONObject(i)
@@ -83,7 +91,11 @@ class AccessRules(
                 }.orEmpty(),
                 root.strings("checkedOps").toSet(),
                 root.strings("activeOnlyOps").toSet(),
-                root.strings("callConfirmedOps").toSet()
+                root.strings("callConfirmedOps").toSet(),
+                root.optString("projectionOp").takeIf(String::isNotEmpty),
+                companionNotes?.keys()?.asSequence()
+                    ?.associateWith { companionNotes.strings(it).toSet() }.orEmpty(),
+                root.optLong("noteMatchMs").coerceAtLeast(0)
             )
         }
     }

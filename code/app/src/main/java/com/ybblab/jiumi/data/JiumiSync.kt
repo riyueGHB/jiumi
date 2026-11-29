@@ -174,22 +174,22 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
     }
 
     private fun apply(db: android.database.sqlite.SQLiteDatabase, e: JSONObject) {
-        when (e.getString("kind")) {
+        when (val kind = e.getString("kind")) {
             "access" -> store.insertAccess(db, JiumiStore.Access(
                 t = e.getLong("t"), end = e.optLong("end", e.getLong("t")), op = e.getString("op"),
                 uid = e.getInt("uid"), pkg = e.str("pkg"), attr = e.str("attr"), count = e.optInt("count", 1),
                 state = e.str("state"), screen = if (e.has("screen")) e.getBoolean("screen") else null,
                 result = e.optInt("result"), proxied = e.optInt("flags") and PROXIED_FLAGS != 0, source = "live"
             ))
-            "active" -> if (e.getBoolean("active")) {
+            "active", "projection" -> if (e.getBoolean("active")) {
                 store.insertAccess(db, JiumiStore.Access(
                     t = e.getLong("t"), end = e.getLong("t"), op = e.getString("op"), uid = e.getInt("uid"),
                     pkg = e.str("pkg"), attr = e.str("attr"), count = 1, state = e.str("state"),
                     screen = if (e.has("screen")) e.getBoolean("screen") else null, result = 0, proxied = false,
-                    source = "active"
+                    source = kind
                 ))
             } else {
-                store.closeSession(db, e.getString("op"), e.getInt("uid"), e.str("pkg"), e.str("attr"), e.getLong("t"))
+                store.closeSession(db, kind, e.getString("op"), e.getInt("uid"), e.str("pkg"), e.str("attr"), e.getLong("t"))
             }
             "call" -> store.insertCall(db, JiumiStore.Call(
                 t = e.getLong("t"), end = e.optLong("end", e.getLong("t")), uid = e.getInt("uid"), pid = e.optInt("pid", -1),

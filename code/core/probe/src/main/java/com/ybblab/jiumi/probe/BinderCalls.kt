@@ -85,13 +85,13 @@ object BinderCalls {
         val claimed = HashSet<Long>()
         val calls = ArrayList<Call>()
         // Every slice claims its transaction, whether or not its method is selected.
-        for (s in allSlices) {
+        for (s in allSlices.sortedBy { it.timestampNs }) {
             val onThread = received[s.tid] ?: continue
             // The newest transaction this server thread received before the slice began.
             val index = onThread.binarySearchBy(s.timestampNs) { it.timestampNs }.let { if (it >= 0) it else -it - 2 }
             val r = onThread.getOrNull(index) ?: continue
             if (s.timestampNs - r.timestampNs > MAX_DISPATCH_NS) continue
-            claimed += r.debugId
+            if (!claimed.add(r.debugId)) continue
             if (s.timestampNs <= watermarkNs || !selected(s.iface, s.method)) continue
             val t = transactions[r.debugId] ?: continue
             calls += Call(s.timestampNs, t.clientTid, s.iface, s.method)

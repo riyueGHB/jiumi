@@ -270,7 +270,7 @@ class ReportBuilder(
         // Exports and notification-only reports do not need to retain their raw grouping inputs.
         val previous = if (reuseGroups) synchronized(groupedByWindow) { groupedByWindow[from] }.orEmpty() else emptyMap()
         val next = if (reuseGroups) HashMap<AppKey, GroupedRecords>() else null
-        val data = classify(store.accesses(from, to), store.calls(from, to))
+        val data = classify(store.accesses(from, to, activeOnlyOps = rules.activeOnlyOps), store.calls(from, to))
         val starts = store.processStartCounts(from, to)
         val keyedAccesses = data.accesses.map { AppKey(it.first.uid, it.first.pkg) to it }
         val keyedCalls = data.calls.map { callKey(it.first) to it }
@@ -299,7 +299,9 @@ class ReportBuilder(
             .groupBy({ AppKey(it.key, ownerOf(it.key, null)) }, { it.value })
             .mapValues { (_, list) -> list.reduce(NetworkUsage.Traffic::plus) }
 
-        val opCounts = store.opCounts(from, to).filter { it.uid != excludedUid }.groupBy { AppKey(it.uid, it.pkg) }
+        val opCounts = store.opCounts(from, to).filter { it.uid != excludedUid }
+            .groupBy { AppKey(it.uid, it.pkg) }
+            .mapValues { (_, rows) -> Overlap.withoutCompanionCounts(rows, rules.companionNotes) }
         val systemByKey = opCounts.mapValues { systemCounts(it.value) }.filterValues { it.isNotEmpty() }
         val keys = (keyedAccesses.map { it.first } + keyedCalls.map { it.first } + connections.keys +
             trafficByKey.keys + systemByKey.keys).toSet()
@@ -359,7 +361,7 @@ class ReportBuilder(
         val systemSlots = opCounts.flatMap { (key, rows) ->
             rows.mapNotNull { r ->
                 val category = rules.categoryOf(r.op) ?: return@mapNotNull null
-                if (r.op in rules.activeOnlyOps || r.op in rules.callConfirmedOps) return@mapNotNull null
+                if (!countsAsSystemUse(r.op)) return@mapNotNull null
                 SystemSlot(r.from, r.to, key, category, r.fg + r.bg + rejected(r), r.bg).takeIf { it.count > 0 }
             }
         }
@@ -368,7 +370,7 @@ class ReportBuilder(
     }
 
     fun detail(key: AppKey, from: Long, to: Long): AppDetail {
-        val data = classify(store.accesses(from, to, key.uid), store.calls(from, to, key.uid))
+        val data = classify(store.accesses(from, to, key.uid, rules.activeOnlyOps), store.calls(from, to, key.uid))
         val ownsUidTraffic = key.uid != excludedUid && ownerOf(key.uid, null) == key.pkg
         val contacts = if (ownsUidTraffic) store.connections(from, to, key.uid).filterNot(::isLookupTraffic).map(::persistent) else emptyList()
         val accessRows = data.accesses.filter { it.first.pkg == key.pkg }
@@ -395,7 +397,10 @@ class ReportBuilder(
         return AppDetail(items, categoryGroups(), rules.groups.associate { it.id to it.icon },
             Behavior.summaries(items, routine), routine, destinations, traffic,
             domains.values.filter { it.domain !in reached }.sortedWith(compareByDescending<DomainSummary> { it.lookups }.thenByDescending { it.last }),
-            systemCounts = key.pkg?.let { pkg -> systemCounts(store.opCounts(from, to, key.uid).filter { it.pkg == pkg }) }.orEmpty(),
+            systemCounts = key.pkg?.let { pkg ->
+                val counts = store.opCounts(from, to, key.uid).filter { it.pkg == pkg }
+                systemCounts(Overlap.withoutCompanionCounts(counts, rules.companionNotes))
+            }.orEmpty(),
             sharedUid = if (key.uid < 0) emptyList() else packagesOfUid(key.uid).sorted().takeIf { it.size > 1 }.orEmpty())
     }
 
@@ -407,7 +412,7 @@ class ReportBuilder(
     private fun systemCounts(rows: List<JiumiStore.OpCount>): List<SystemCount> =
         rows.mapNotNull { r -> (rules.categoryOf(r.op) ?: r.op.takeIf(SystemCount::isVendor))?.let { it to r } }
             .groupBy({ it.first }, { it.second })
-            .map { (category, list) -> list.filter { it.op !in rules.activeOnlyOps && it.op !in rules.callConfirmedOps }.let { used ->
+            .map { (category, list) -> list.filter { countsAsSystemUse(it.op) }.let { used ->
                 SystemCount(category, used.sumOf { it.fg }, used.sumOf { it.bg }, list.sumOf { rejected(it) })
             } }
             .filter { it.fg + it.bg + it.rejected > 0 }
@@ -417,9 +422,12 @@ class ReportBuilder(
     /** Refusals of sensitive operations the system actually recorded. */
     private fun rejected(r: JiumiStore.OpCount): Long {
         // A check refused nothing the app asked for; what a maker's own operation guards is not published.
-        if (r.op in rules.checkedOps || r.op in rules.activeOnlyOps || SystemCount.isVendor(r.op)) return 0
+        if (r.op == rules.projectionOp || r.op in rules.checkedOps || r.op in rules.activeOnlyOps || SystemCount.isVendor(r.op)) return 0
         return r.fgRejected + r.bgRejected
     }
+
+    private fun countsAsSystemUse(op: String): Boolean =
+        op != rules.projectionOp && op !in rules.activeOnlyOps && op !in rules.callConfirmedOps
 
     private fun domains(lookups: List<JiumiStore.Lookup>): List<DomainSummary> =
         lookups.groupBy { it.domain }.map { (domain, list) ->
@@ -487,41 +495,36 @@ class ReportBuilder(
         // A location provider locating whichever app asked: that app's own access is noted as well.
         val locating = attentionRules?.locationProviderCategories.orEmpty()
         // Work done for another app is that app's access, recorded for it as well: left out here.
-        val recordedAccesses = accessRows.filter { it.uid != excludedUid }.filter { countsAsUse(it, rules) }
+        val eligible = accessRows.filter { a ->
+            a.uid != excludedUid && !a.proxied && a.attr !in serving && countsAsUse(a, rules) &&
+                !(rules.categoryOf(a.op) in locating && locationProviderOf(a.pkg))
+        }
+        val recordedAccesses = Overlap.withoutRepeatedNotes(eligible, rules.companionNotes, rules.noteMatchMs)
             .map { if (persistentOf(it.pkg)) it.copy(state = PERSISTENT) else it }
             .mapNotNull { row -> rules.categoryOf(row.op)?.let { row to it } }
-            .filterNot { (a, c) -> a.proxied || a.attr in serving || c in locating && locationProviderOf(a.pkg) }
-        // The privacy record shows only what went through.
-        val byApp = recordedAccesses.filter { (a, _) -> !a.denied && a.pkg != null }
-            .groupBy { (a, _) -> AppKey(a.uid, a.pkg) }
         // A call the monitor could not tie to any caller tells nothing about anyone: left out.
         val traced = callRows.filter { it.uid != excludedUid && it.uid >= 0 }
             .map { if (persistentOf(ownerOf(it.uid, it.process))) it.copy(state = PERSISTENT) else it }.mapNotNull { call ->
             val category = rules.categoryOfCall(call.iface, call.method) ?: return@mapNotNull null
             val key = callKey(call)
             if (category in locating && locationProviderOf(key.pkg)) return@mapNotNull null
-            // Where the system records a kind of data whenever it hands it over, a call its record does
-            // not show around then may have returned nothing (a clipboard read from the background, a
-            // media query for the app's own files, a last location not yet known): what it got cannot
-            // be told, so it is left out.
-            val recordedAs = rules.recordedAs(category)
-            if (recordedAs.isNotEmpty() && byApp[key].orEmpty().none { (a, c) ->
-                    c in recordedAs && a.t - MATCH_MS <= call.end && call.t <= maxOf(a.end, a.t) + MATCH_MS
-                }) return@mapNotNull null
             call to category
         }
-        // A note the system also makes when it only checks an app's rights (usage access, asked while
-        // the app reads its own traffic) says what the app may read, not what it read: it counts only
-        // beside a traced call of the same kind of data.
-        val callsByApp = traced.groupBy { callKey(it.first) }.filterKeys { it.pkg != null }
-        val accesses = recordedAccesses.filter { (a, c) ->
-            a.op !in rules.callConfirmedOps || callsByApp[AppKey(a.uid, a.pkg)].orEmpty().any { (call, cc) ->
-                cc == c && a.t - MATCH_MS <= call.end && call.t <= maxOf(a.end, a.t) + MATCH_MS
-            }
-        }
-        val overlap = Overlap.absorb(accesses.filterNot { it.first.denied }, traced,
+        val overlap = Overlap.absorb(recordedAccesses.filterNot { it.first.denied }, traced,
             ownerOf = { callKey(it).pkg }, recordedAs = rules::recordedAs)
-        return Classified(overlap.calls, accesses, overlap.absorbed)
+        val absorbed = LinkedHashMap<JiumiStore.Access, List<JiumiStore.Call>>()
+        val accesses = recordedAccesses.mapNotNull { (row, category) ->
+            val calls = overlap.absorbed[row].orEmpty()
+            // A permission check counts only for the number of requests it can confirm.
+            val count = if (row.op in rules.callConfirmedOps) calls.sumOf { it.count } else row.count
+            if (count == 0) return@mapNotNull null
+            val access = if (count == row.count) row else row.copy(count = count)
+            if (calls.isNotEmpty()) absorbed[access] = calls
+            access to category
+        }
+        // Binder sees requests, including ones that returned no data. For kinds Android records,
+        // only the matched accesses count, irrespective of how many requests shared a time bucket.
+        return Classified(overlap.calls.filter { rules.recordedAs(it.second).isEmpty() }, accesses, absorbed)
     }
 
     private fun callKey(call: JiumiStore.Call) = AppKey(call.uid, ownerOf(call.uid, call.process))
@@ -531,7 +534,6 @@ class ReportBuilder(
         if (persistentOf(ownerOf(c.uid, null))) c.copy(state = PERSISTENT, sentUnattended = c.sentUnattended?.let { 0L }) else c
 
     companion object {
-        private const val MATCH_MS = 60_000L
         private const val HOUR_MS = 3_600_000L
 
         /**
@@ -557,6 +559,7 @@ class ReportBuilder(
          * for, and for an operation used only while active, a plain note is such a check.
          */
         fun countsAsUse(row: JiumiStore.Access, rules: AccessRules): Boolean {
+            if (row.op == rules.projectionOp) return row.source == "projection" && row.allowed
             if (!row.allowed && !row.denied) return false
             if (row.denied && row.op in rules.checkedOps) return false
             if (row.op in rules.activeOnlyOps) return row.source == "active" || row.source == "system" && row.end > row.t

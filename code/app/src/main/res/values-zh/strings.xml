@@ -119,7 +119,7 @@
     <string name="cat_calendar_write">修改日历</string>
     <string name="cat_camera">使用相机</string>
     <string name="cat_microphone">使用麦克风录音</string>
-    <string name="cat_screen_capture">录制或投射屏幕</string>
+    <string name="cat_screen_capture">开始屏幕投影会话</string>
     <string name="cat_photos">读取照片</string>
     <string name="cat_videos">读取视频</string>
     <string name="cat_audio_files">读取音频文件</string>
@@ -299,7 +299,7 @@
     <string name="catd_calendar_write">新增、修改或删除日历中的日程。</string>
     <string name="catd_camera">打开摄像头。</string>
     <string name="catd_microphone">打开麦克风录音。</string>
-    <string name="catd_screen_capture">录制或投射屏幕内容，屏幕上显示的一切都会被获取。</string>
+    <string name="catd_screen_capture">启动可录制或镜像屏幕内容的会话。揪咪记录 Android 报告的会话变化。</string>
     <string name="catd_photos">使用照片权限读取手机里的照片。</string>
     <string name="catd_videos">使用视频权限读取手机里的视频。</string>
     <string name="catd_audio_files">使用音频权限读取手机里的音频文件。</string>
@@ -401,7 +401,7 @@
     <string name="act_write_calendar">修改日历</string>
     <string name="act_camera">使用摄像头</string>
     <string name="act_record_audio">使用麦克风录音</string>
-    <string name="act_project_media">录屏或投屏</string>
+    <string name="act_project_media">开始屏幕投影</string>
     <string name="act_read_media_images">读取照片</string>
     <string name="act_read_media_video">读取视频</string>
     <string name="act_read_media_audio">读取音频</string>
@@ -443,7 +443,7 @@
     <string name="section_system_counts">权限使用记录里的次数</string>
     <string name="system_counts_row">前台 %1$s 次 · 后台 %2$s 次</string>
     <string name="system_counts_row_refused">前台 %1$s 次 · 后台 %2$s 次 · 被拒绝 %3$s 次</string>
-    <string name="system_counts_note">这是手机权限使用记录里累计的次数，包括开始监测之前的时间，也包括揪咪无法实时监测的部分。它只有次数、没有具体时间；“后台”与揪咪其他地方一致，指不在使用中。越早的次数按越长的时段合并保存，所以时间范围的边界是大致的。</string>
+    <string name="system_counts_note">这些次数来自手机的权限使用记录，包括揪咪无法实时监测的时段。同一时段内可能重复的部分只计一次，因此次数可能偏低。系统只保留每个时段的总数，越早的时段越长。“后台”指应用不在使用中。</string>
     <string name="section_wakeups">唤醒手机</string>
     <string name="wakeups_total">唤醒手机 %1$s 次</string>
     <string name="wakeups_since_boot">从这次开机算起，已开机 %1$s</string>

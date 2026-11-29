@@ -80,6 +80,7 @@ internal class ProbeService(
             watchedOps = selectedOps
             accessWatcher.watch(list)
         }
+        accessWatcher.watchProjection(config.optString("projectionOp").takeIf(String::isNotEmpty))
         val calls = config.optJSONObject("calls")
         val methods = calls?.optJSONArray("methods") ?: JSONArray()
         val network = config.optJSONObject("network")
