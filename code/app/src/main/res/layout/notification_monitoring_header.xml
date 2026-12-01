@@ -30,4 +30,15 @@
         android:fontFeatureSettings="tnum"
         android:singleLine="true"
         android:textColor="@color/chart_purple" />
+
+    <TextView
+        android:id="@+id/notification_elapsed_long"
+        style="@style/TextAppearance.Compat.Notification.Title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:fontFeatureSettings="tnum"
+        android:singleLine="true"
+        android:textColor="@color/chart_purple"
+        android:visibility="gone" />
 </LinearLayout>

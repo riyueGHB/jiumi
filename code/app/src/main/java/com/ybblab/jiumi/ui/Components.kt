@@ -22,6 +22,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.sp
 import com.ybblab.jiumi.ui.theme.LocalAppIsDark
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -426,6 +428,7 @@ private val SegmentThumb = RoundedCornerShape(8.dp)
 @Composable
 fun ViewTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
+    val scroll = rememberScrollState()
     // Where each word sits along the row, measured once laid out, so the rule matches its width.
     val spans = remember(options.size) { mutableStateListOf<Pair<Dp, Dp>>().apply { repeat(options.size) { add(0.dp to 0.dp) } } }
     val target = spans.getOrElse(selected) { 0.dp to 0.dp }
@@ -433,29 +436,31 @@ fun ViewTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
     val x by animateDpAsState(target.first, motion, label = "viewTabX")
     val w by animateDpAsState(target.second, motion, label = "viewTabW")
     Box(modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            options.forEachIndexed { index, label ->
-                val chosen = index == selected
-                val color by animateColorAsState(if (chosen) Ink.primary else Ink.tertiary, label = "viewTab")
-                Text(
-                    label,
-                    style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.3.sp),
-                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
-                    color = color,
-                    modifier = Modifier
-                        .onGloballyPositioned { c ->
-                            spans[index] = with(density) { c.positionInParent().x.toDp() to c.size.width.toDp() }
-                        }
-                        .selectable(selected = chosen, role = Role.Tab, interactionSource = null, indication = null) { onSelect(index) }
-                        .padding(top = 6.dp, bottom = 11.dp)
-                )
-            }
-        }
         HorizontalDivider(Modifier.align(Alignment.BottomStart), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        Box(
-            Modifier.align(Alignment.BottomStart).padding(start = 4.dp).offset(x = x).width(w).height(1.5.dp)
-                .background(Ink.primary, CircleShape)
-        )
+        Box(Modifier.horizontalScroll(scroll)) {
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(if (options.size > 3) 16.dp else 24.dp)) {
+                options.forEachIndexed { index, label ->
+                    val chosen = index == selected
+                    val color by animateColorAsState(if (chosen) Ink.primary else Ink.tertiary, label = "viewTab")
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.3.sp),
+                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                        color = color,
+                        modifier = Modifier
+                            .onGloballyPositioned { c ->
+                                spans[index] = with(density) { c.positionInParent().x.toDp() to c.size.width.toDp() }
+                            }
+                            .selectable(selected = chosen, role = Role.Tab, interactionSource = null, indication = null) { onSelect(index) }
+                            .padding(top = 6.dp, bottom = 11.dp)
+                    )
+                }
+            }
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(start = 4.dp).offset(x = x).width(w).height(1.5.dp)
+                    .background(Ink.primary, CircleShape)
+            )
+        }
     }
 }
 

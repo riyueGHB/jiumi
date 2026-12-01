@@ -3,6 +3,10 @@
 
 package com.ybblab.jiumi.ui
 
+import androidx.compose.runtime.SideEffect
+import com.ybblab.jiumi.MonitorNotice
+import android.text.format.DateUtils
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -109,7 +113,10 @@ internal fun HomeScreen(
     onOpenLog: (LogEntry) -> Unit,
     onOpenApp: (AppKey) -> Unit,
     onOpenPairing: () -> Unit,
-    onOpenNetwork: () -> Unit
+    onOpenNetwork: () -> Unit,
+    onBack: (() -> Unit)?,
+    showService: Boolean,
+    onServiceShown: () -> Unit
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val pairingFlow = state.method == com.ybblab.jiumi.access.AccessMethod.WIRELESS &&
@@ -118,8 +125,18 @@ internal fun HomeScreen(
     val paired = state.ready
     val ledger = state.ledger
     var view by rememberSaveable { mutableStateOf(HomeView.TIMELINE.name) }
+    val activeView = HomeView.valueOf(view)
+    var networkByApp by rememberSaveable { mutableStateOf(true) }
+    val networkTimeline = activeView == HomeView.NETWORK && !networkByApp
+    val showTimeline = activeView == HomeView.TIMELINE || networkTimeline
     val list = rememberLazyListState()
-    val restoringScroll = remember { list.firstVisibleItemIndex > 0 }
+    LaunchedEffect(showService) {
+        if (showService) {
+            list.requestScrollToItem(0)
+            onServiceShown()
+        }
+    }
+    var restoringScroll by remember { mutableStateOf(list.firstVisibleItemIndex > 0) }
     // Routine system work is listed like everything else; it is only never marked as needing a look.
     val routineKeys = remember(ledger) {
         ledger?.apps.orEmpty().filter { it.kind.id in ledger?.routineKinds.orEmpty() }.map { it.key }.toSet()
@@ -130,27 +147,30 @@ internal fun HomeScreen(
     var rankAll by rememberSaveable { mutableStateOf(false) }
     var routineOpen by rememberSaveable { mutableStateOf(false) }
     val selectedFilter = TimelineFilter.entries.firstOrNull { it.name == filter } ?: TimelineFilter.ALL
-    val filterQuery = state.shownRange to selectedFilter
-    val timeline = if (view == HomeView.TIMELINE.name && ledger != null) {
+    val timelineFilter = selectedFilter.takeUnless { networkTimeline }
+    val filterQuery = state.shownRange to timelineFilter
+    val timeline = if (showTimeline && ledger != null) {
         rememberTimeline(controller, ledger.timelineSource, filterQuery, list,
-            snapshot = timelineSnapshot, reuseKey = state.shownRange) {
-            selectedFilter.matches(it.item)
+            snapshot = timelineSnapshot, reuseKey = state.shownRange to activeView) {
+            timelineFilter?.matches(it.item) ?: (headOf(it.item) is TimelineItem.NetItem)
         }
     } else null
     val toggled = rememberToggledDays(state.range, filter)
+    val networkDays = rememberToggledDays(state.range)
+    val visibleDays = if (networkTimeline) networkDays else toggled
     val activity = state.activity
     // The curve grows at its end while the monitor runs and the range reaches now.
     // The range the report was built for: the picked one runs ahead while it is rebuilt.
     val built = state.shownRange
     val live = state.running && (built != Range.SESSION || state.sessionOpen)
     var picked by remember(built, state.window.first, activity?.buckets?.stepMs) { mutableStateOf<Int?>(null) }
-    val days = rememberTimelineDays(timeline?.days.orEmpty(), toggled.value)
+    val days = rememberTimelineDays(timeline?.days.orEmpty(), visibleDays.value)
     val bottom = 32.dp + LocalTabBarInset.current
     val density = LocalDensity.current
     var filterSpacing by rememberSaveable(built) { mutableIntStateOf(0) }
     var switchingFilter by rememberSaveable(built) { mutableStateOf(false) }
     LaunchedEffect(timeline, filterQuery) {
-        if (!switchingFilter || timeline == null || timelineSnapshot.query != filterQuery) return@LaunchedEffect
+        if (activeView != HomeView.TIMELINE || !switchingFilter || timeline == null || timelineSnapshot.query != filterQuery) return@LaunchedEffect
         // Wait for the new rows to lay out before trimming space a short result needs below it.
         withFrameNanos {}
         withFrameNanos {}
@@ -162,10 +182,18 @@ internal fun HomeScreen(
     }
 
     val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.canScrollBackward } }
-    HidingTopBar(stringResource(R.string.tab_monitor), scrolled) { top ->
-    if (view == HomeView.TIMELINE.name && timeline == null && timelineSnapshot.index == null && restoringScroll) {
+    val backButton: (@Composable () -> Unit)? = onBack?.let { back ->
+        {
+            IconButton(onClick = back) {
+                Icon(JiumiIcons.ArrowBack, stringResource(R.string.action_back))
+            }
+        }
+    }
+    HidingTopBar(stringResource(R.string.tab_monitor), scrolled, leading = backButton) { top ->
+    if (showTimeline && timeline == null && restoringScroll && !showService) {
         return@HidingTopBar
     }
+    SideEffect { restoringScroll = false }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = list,
@@ -223,13 +251,13 @@ internal fun HomeScreen(
         item {
             ViewTabs(
                 HomeView.entries.map { stringResource(it.label) },
-                selected = HomeView.valueOf(view).ordinal,
+                selected = activeView.ordinal,
                 onSelect = { view = HomeView.entries[it].name },
                 modifier = Modifier.padding(top = 32.dp, bottom = 8.dp)
             )
         }
 
-        when (HomeView.valueOf(view)) {
+        when (activeView) {
             HomeView.TIMELINE -> {
                 item(key = "timeline-filter") {
                     FilterChips(TimelineFilter.entries.map { stringResource(it.label) }, selectedFilter.ordinal,
@@ -303,45 +331,55 @@ internal fun HomeScreen(
                 }
             }
             HomeView.TYPES -> {
-                item { Spacer(Modifier.height(12.dp)) }
                 item {
-                    // Kinds of data and the network, the one used last first.
                     val top = ledger.groups.maxOfOrNull { it.count } ?: 1
-                    val network = ledger.networkApps
-                    val networkLast = ledger.latestNetwork
-                        ?: network.maxOfOrNull { it.last } ?: 0L
-                    val rows: List<Pair<Long, @Composable () -> Unit>> = ledger.groups.map { group ->
-                        group.last to @Composable { GroupRow(group, top, onClick = { onOpenGroup(group.id) }) }
-                    } + if (network.isEmpty()) emptyList() else listOf(networkLast to @Composable {
-                        val bytes = network.sumOf { it.traffic?.total ?: 0L }
-                        val flagged = network.sumOf { it.sentInBackground }
-                        ListRow(
-                            title = stringResource(R.string.section_network),
-                            subtitle = listOfNotNull(
-                                pluralStringResource(R.plurals.apps_count, network.size, formatCount(network.size.toLong())),
-                                if (bytes > 0) formatBytes(bytes) else null
-                            ).joinToString(" · "),
-                            leading = { TimeColumn(networkLast); IconTile(JiumiIcons.Network) },
-                            extra = if (flagged > 0) {
-                                { Badges { Badge(stringResource(R.string.badge_sent_in_background, formatCount(flagged.toLong())), StatusWarning) } }
-                            } else null,
-                            onClick = { onOpenGroup(NETWORK_GROUP) }
-                        ) { Chevron() }
-                    })
-                    Card {
-                        rows.sortedByDescending { it.first }.forEachIndexed { index, (_, row) ->
-                            if (index > 0) InsetDivider(start = TIME_COLUMN_WIDTH + 60.dp)
-                            row()
+                    Column(Modifier.padding(top = 12.dp)) {
+                        if (ledger.groups.isEmpty()) EmptyCard(stringResource(R.string.record_empty_running))
+                        else Card {
+                            ledger.groups.sortedByDescending { it.last }.forEachIndexed { index, group ->
+                                if (index > 0) InsetDivider(start = TIME_COLUMN_WIDTH + 60.dp)
+                                GroupRow(group, top, onClick = { onOpenGroup(group.id) })
+                            }
                         }
+                    }
+                }
+            }
+            HomeView.NETWORK -> {
+                item(key = "network-view") {
+                    FilterChips(
+                        listOf(stringResource(R.string.view_network_summary), stringResource(R.string.view_network_details)),
+                        selected = if (networkByApp) 0 else 1,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) { networkByApp = it == 0 }
+                }
+                if (networkByApp) {
+                    val apps = ledger.networkApps
+                    if (apps.isEmpty()) item {
+                        Column(Modifier.padding(top = 12.dp)) { EmptyCard(stringResource(R.string.record_empty_running)) }
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
+                    itemsIndexed(apps, key = { _, app -> "network-app-${app.key.uid}|${app.key.pkg.orEmpty()}" }) { index, app ->
+                        CardSlice(first = index == 0, last = index == apps.lastIndex) {
+                            if (index > 0) InsetDivider(start = TIME_COLUMN_WIDTH + 60.dp)
+                            NetworkAppRow(app, labels, app.key in routineKeys) { onOpenApp(app.key) }
+                        }
+                    }
+                } else {
+                    if (timeline?.days?.isEmpty() == true) item {
+                        Column(Modifier.padding(top = 12.dp)) { EmptyCard(stringResource(R.string.record_empty_running)) }
+                    }
+                    timelineItems(days, timeline?.records, "network-log", networkDays::toggle) { entry, first, last ->
+                        LogRow(entry.item, entry.key in routineKeys, recordIcon(entry.item, ledger.groupOf, ledger.groupIcons),
+                            app = entry.key to labels, first = first, last = last, onClick = { onOpenLog(entry) })
                     }
                 }
             }
         }
     }
-    if (view == HomeView.TIMELINE.name) {
+    if (showTimeline) {
         TimelineScrubber(list, days, Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(top = top + 8.dp, bottom = 16.dp + LocalTabBarInset.current),
-            trailingItems = if (filterSpacing > 0) 1 else 0)
+            trailingItems = if (!networkTimeline && filterSpacing > 0) 1 else 0)
     }
     }
     }
@@ -351,13 +389,15 @@ internal fun HomeScreen(
 private val RANGE_GAP = 8.dp
 
 private enum class HomeView(val label: Int) {
-    TIMELINE(R.string.view_timeline), APPS(R.string.view_by_app), TYPES(R.string.view_by_type)
+    TIMELINE(R.string.view_timeline),
+    APPS(R.string.tab_apps),
+    NETWORK(R.string.view_network),
+    TYPES(R.string.view_categories)
 }
 
 /**
- * How the timeline narrows down: by circumstance, never by kind. What was done (reads, writes, calls,
- * Bluetooth, the network) is sorted in By type; here it is everything or what happened in the
- * background. What Android refused gave the app nothing, so it is marked on its row, not filtered for.
+ * The timeline shows everything or what happened in the background. Categories groups behavior by kind.
+ * What Android refused gave the app nothing, so it is marked on its row, not filtered for.
  */
 private enum class TimelineFilter(val label: Int) {
     ALL(R.string.filter_all), BACKGROUND(R.string.filter_background);
@@ -496,8 +536,8 @@ private fun StopButton(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun clock(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
-    if (total >= 86_400) return formatDuration(ms)
-    return "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60)
+    if (ms >= MonitorNotice.DAY_MS) return formatDuration(ms)
+    return DateUtils.formatElapsedTime(total)
 }
 
 /**
@@ -667,7 +707,6 @@ fun attentionIcon(id: String): ImageVector = when (id) {
 }
 
 /** Route id of the network list, next to the category groups from the rules. */
-const val NETWORK_GROUP = "network"
 
 /** A first-level kind with its share of the busiest one as a bar. */
 @Composable
@@ -899,3 +938,22 @@ fun attentionRule(id: String): String? = when (id) {
     else -> null
 }?.let { stringResource(it) }
 
+/** An app's network activity in one line: where to, how much, and what it sent in the background. */
+@Composable
+private fun NetworkAppRow(app: com.ybblab.jiumi.data.AppSummary, labels: AppLabels, routine: Boolean, onClick: () -> Unit) {
+    val parts = buildList {
+        if (app.destinations > 0) add(androidx.compose.ui.res.pluralStringResource(R.plurals.day_addresses, app.destinations,
+            formatCount(app.destinations.toLong())))
+        app.traffic?.takeIf { it.total > 0 }?.let { add(stringResource(R.string.net_totals, formatBytes(it.tx), formatBytes(it.rx))) }
+            ?: app.uploaded.takeIf { it > 0 }?.let { add(stringResource(R.string.uploaded, formatBytes(it))) }
+    }
+    ListRow(
+        title = labels.label(app.key),
+        subtitle = parts.joinToString(" · "),
+        leading = { TimeColumn(app.last); AppIcon(labels, app.key.pkg, LEADING_SIZE) },
+        onClick = onClick,
+        extra = if (app.sentInBackground > 0 && !routine) {
+            { Badges { Badge(stringResource(R.string.badge_sent_in_background, formatCount(app.sentInBackground.toLong())), StatusWarning) } }
+        } else null
+    ) { Chevron() }
+}

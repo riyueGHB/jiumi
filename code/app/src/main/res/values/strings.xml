@@ -37,7 +37,9 @@
     <string name="unpair_title">Unpair?</string>
     <string name="unpair_text">Starting the monitor again will need a new pairing code. The record on this phone is kept.</string>
     <string name="state_persistent">Always running as part of the system</string>
-    <string name="section_network">Connect to the network</string>
+    <string name="view_network">Network</string>
+    <string name="view_network_summary">App summaries</string>
+    <string name="view_network_details">Connection details</string>
     <string name="connected_to">Connected to %1$s</string>
     <string name="section_environment">Environment</string>
     <string name="section_monitoring">Monitoring</string>
@@ -51,12 +53,12 @@
     <string name="settings_management">App management</string>
     <string name="settings_notifications_summary">Ongoing notification, summary and alerts</string>
     <string name="settings_domain_recording">Domain recording</string>
-    <string name="settings_connection">Connection</string>
+    <string name="settings_connection">Connection and authorization</string>
     <string name="settings_connection_summary">Wireless debugging, network debugging, Shizuku and root</string>
     <string name="settings_adb_options">Backup connection</string>
     <string name="settings_records">Logs</string>
     <string name="settings_records_summary">Monitoring history, export and buffer limit</string>
-    <string name="settings_management_summary">Network access, disabling and uninstalling apps</string>
+    <string name="settings_management_summary">Sorting, disabling and uninstalling apps</string>
     <string name="settings_about_summary">Version, updates and open-source licenses</string>
     <string name="section_appearance">Appearance</string>
     <string name="settings_theme">Theme</string>
@@ -161,7 +163,7 @@
     <string name="attention_rule_frequent_denied">Android recorded repeated refusals for one kind of data from the same app within any 60 minutes. The same thresholds apply.</string>
     <string name="kind_system_app">System apps</string>
     <string name="badge_frequent_denied">%1$s refused by Android ×%2$s</string>
-    <string name="view_by_type">By type</string>
+    <string name="view_categories">Categories</string>
     <string name="rank_show_all">Show all %1$s apps</string>
     <string name="rank_routine">Routine system work (%1$s)</string>
     <string name="rank_routine_show">Show</string>
@@ -203,7 +205,7 @@
     <string name="duration_days_hours">%1$dd %2$dh</string>
     <string name="duration_hours_minutes">%1$dh %2$dm</string>
     <string name="duration_minutes">%1$d min</string>
-    <string name="spool_note">Kept on the phone until the app reads it; the oldest records go first when the limit is reached.</string>
+    <string name="spool_note">Pending records use phone storage. The oldest buffered records are dropped when the limit is reached or free space falls below 512 MB, even with no fixed limit.</string>
     <plurals name="interruptions">
         <item quantity="one">%1$s interruption</item>
         <item quantity="other">%1$s interruptions</item>
@@ -267,7 +269,7 @@
     <string name="settings_notice_persistent">Persistent notification</string>
     <string name="settings_notice_summary">Show summary</string>
     <string name="settings_notice_alerts">Attention alerts</string>
-    <string name="settings_notice_desc">While monitoring, the notification shows how long it has run and a button to stop. The summary adds this session\'s accesses and how many were in the background; alerts tell you when an app is newly raised for attention, once per app and item in each session. Both keep the record up to date about once a minute while the screen is on, which uses a little more battery. The lock screen shows no app names.</string>
+    <string name="settings_notice_desc">While monitoring, the notification shows how long it has run. Tap it to open the Monitor screen. The summary adds this session\'s accesses and how many were in the background; alerts tell you when an app is newly raised for attention, once per app and item in each session. Both keep the record up to date about once a minute while the screen is on, which uses a little more battery. The lock screen shows no app names.</string>
     <string name="settings_notice_off_desc">Monitoring goes on without the notification; its status shows only in Jiumi.</string>
     <string name="settings_notice_blocked">Notifications from Jiumi are turned off. Tap to open the system settings.</string>
     <string name="catd_location_precise">Gets your location through the precise location permission, down to a few metres: which building or shop you are in.</string>
@@ -475,7 +477,7 @@
     <string name="settings_advanced_summary">Task visibility and expert mode</string>
     <string name="settings_hide_from_recents">Hide task card</string>
     <string name="settings_hide_from_recents_desc">When enabled, Jiumi is hidden from recent apps.</string>
-    <string name="settings_manage_identity">Runs as</string>
+    <string name="settings_manage_identity">App execution identity</string>
     <string name="manage_identity_root">Root</string>
     <string name="manage_identity_shell">Shell</string>
     <string name="settings_manage_root_desc">Disabling and enabling apps, and uninstalling and restoring preinstalled apps, run as root. This can change apps that Android restricts for the shell. The shell uninstalls and restores apps you installed.</string>
@@ -524,6 +526,15 @@
     <string name="manage_process_unknown">Could not confirm the process state when the action finished.</string>
     <string name="settings_allow_remove">Allow uninstalling preinstalled apps</string>
     <string name="apps_filter_disabled">Disabled</string>
+    <string name="apps_sort_title">App sorting</string>
+    <string name="apps_sort_name">By name</string>
+    <string name="apps_sort_newest">newest first</string>
+    <string name="apps_sort_oldest">oldest first</string>
+    <string name="apps_installed_at">Install time</string>
+    <string name="apps_disabled_at">Disable time</string>
+    <string name="apps_deleted_at">Uninstall time</string>
+    <string name="apps_sort_time_option">%1$s (%2$s)</string>
+    <string name="apps_sort_desc">Sorting applies within each group. Disable and uninstall times come from actions Jiumi verified. Apps with unknown times appear last in their group.</string>
     <plurals name="apps_package_total">
         <item quantity="one">%1$s package</item>
         <item quantity="other">%1$s packages</item>
@@ -727,7 +738,6 @@
     <string name="connected_to_many">Connected to %1$s and others, %2$s in all</string>
     <string name="key_destinations">Destinations</string>
     <string name="domain_lookup_only">Looked up, no connection seen</string>
-    <string name="view_by_app">By app</string>
     <string name="filter_all">All</string>
     <string name="filter_background">Background</string>
     <string name="about_website">Website</string>
@@ -828,8 +838,8 @@
     <string name="appop_write_settings">Change system settings</string>
     <string name="appop_all_files">Access all files</string>
     <string name="appop_usage_stats">Read app usage</string>
-    <string name="access_network_note">Uses Android’s firewall on Android 14 and later. Restarting the phone clears the rule. Settings → App management → App network list can restore it.</string>
-    <string name="network_management_title">App network list</string>
+    <string name="access_network_note">Uses Android’s firewall on Android 14 and later. Restarting the phone clears the rule. Settings → Network restrictions can restore it.</string>
+    <string name="network_management_title">Network restrictions</string>
     <string name="network_management_restore">Restore restrictions after restart</string>
     <string name="network_management_restore_desc">With this switch on, Jiumi restores network restrictions for the listed apps after a phone restart once the monitor connects.</string>
     <string name="network_management_empty">Turn off “Allow network access” on an app’s Network access page to add it here automatically.</string>
@@ -910,5 +920,5 @@
     <string name="attention_slot_apps">%1$d apps</string>
     <!-- The total, then the part in the background: one short line. -->
     <string name="notification_summary">%1$s total · %2$s bg</string>
-    <string name="notification_started">Started %1$s</string>
+    <string name="notification_started">Started at %1$s</string>
 </resources>

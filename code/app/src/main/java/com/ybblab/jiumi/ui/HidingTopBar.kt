@@ -25,11 +25,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -62,6 +66,7 @@ fun HidingTopBar(
     trailing: (@Composable () -> Unit)? = null,
     extra: (@Composable ColumnScope.() -> Unit)? = null,
     pinned: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     content: @Composable (top: Dp) -> Unit
 ) {
     val density = LocalDensity.current
@@ -69,19 +74,35 @@ fun HidingTopBar(
     var height by remember { mutableIntStateOf(0) }
     // 0 when shown, -height when hidden.
     var offset by remember { mutableFloatStateOf(0f) }
-    fun settle(to: Float) = scope.launch {
-        animate(offset, to, animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f)) { v, _ -> offset = v }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    val awayFromTop by rememberUpdatedState(scrolled)
+    fun settle(to: Float) {
+        settling?.cancel()
+        settling = scope.launch {
+            animate(offset, to, animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f)) { v, _ -> offset = v }
+        }
+    }
+    // A fast-scroll jump can reach the start without sending any nested scroll deltas.
+    LaunchedEffect(scrolled) {
+        if (!scrolled) {
+            settling?.cancel()
+            offset = 0f
+        }
     }
     val connection = remember {
         object : NestedScrollConnection {
             // The bar moves with the finger before the page does, so neither jumps.
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (height > 0) offset = (offset + available.y).coerceIn(-height.toFloat(), 0f)
+                if (height > 0 && available.y != 0f) {
+                    settling?.cancel()
+                    offset = (offset + available.y).coerceIn(-height.toFloat(), 0f)
+                }
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (offset != 0f && offset != -height.toFloat()) settle(if (offset < -height / 2f) -height.toFloat() else 0f)
+                if (!awayFromTop) settle(0f)
+                else if (offset != 0f && offset != -height.toFloat()) settle(if (offset < -height / 2f) -height.toFloat() else 0f)
                 return Velocity.Zero
             }
         }
@@ -95,7 +116,7 @@ fun HidingTopBar(
         content(topDp)
         Column(
             Modifier.fillMaxWidth().onSizeChanged { height = it.height }
-                .graphicsLayer { translationY = offset }
+                .graphicsLayer { translationY = if (scrolled) offset else 0f }
                 .background(MaterialTheme.colorScheme.background)
         ) {
             Row(
@@ -103,6 +124,7 @@ fun HidingTopBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                leading?.invoke()
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground)
                 trailing?.invoke()
@@ -112,7 +134,7 @@ fun HidingTopBar(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (scrolled) 1f else 0f))
         }
         // While the bar is away, a tap along the top of the page calls it back.
-        if (offset < 0f) {
+        if (scrolled && offset < 0f) {
             Box(
                 Modifier.fillMaxWidth().height(20.dp).clickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null

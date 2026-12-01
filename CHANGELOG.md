@@ -4,6 +4,14 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.8.0] - 2026-12-01
+
+- Added app sorting under **Settings → App management**. Choose name order or sort by install, disable, or uninstall time within each group. Entries without a recorded time appear last in their group.
+- Fixed the app list header staying hidden after fast-scrolling back to the top. Returning from a network activity or timeline record in app details now preserves your place. Opening Monitor service from Settings also preserves the return path.
+- Added **Network** as a top-level view on the Monitor screen, with **App summaries** and **Connection details**. The network restrictions list is now on the main Settings screen.
+- Updated the persistent notification. Monitoring durations of a day or more use days and hours, and the start time includes the date when it began on an earlier day. Tap the notification to open the Monitor screen, where you can stop monitoring.
+- Moved the app execution identity to the top of **Connection and authorization** and added a **512 MB** log buffer option.
+
 ## [0.7.3] - 2026-11-29
 
 - Continuous location sessions count once. Observed location updates are still recorded separately.

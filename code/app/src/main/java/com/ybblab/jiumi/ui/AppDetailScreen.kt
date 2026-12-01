@@ -3,6 +3,7 @@
 
 package com.ybblab.jiumi.ui
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -96,14 +97,18 @@ fun AppDetailScreen(
         value = controller.detail(key)
     }
     val summary = state.ledger?.apps?.firstOrNull { it.key == key }
+    var managedLoaded by remember(key) { mutableStateOf(false) }
     var manageRevision by remember(key.pkg) { mutableStateOf(0) }
     val managed by produceState<MonitorController.Managed?>(null, key.pkg, state.ledger, manageRevision,
         state.allowRemovePreinstalled) {
         value = key.pkg?.let { controller.managed(it) }
+        managedLoaded = true
     }
     // Read from the system while the monitor runs; nothing to show without it.
+    var wakeupsLoaded by remember(key) { mutableStateOf(false) }
     val wakeups by produceState<com.ybblab.jiumi.data.Wakeups?>(null, key.pkg, state.running) {
         value = key.pkg?.takeIf { state.running }?.let { controller.wakeups(it) }
+        wakeupsLoaded = true
     }
     val name = managed?.backup?.takeIf { managed?.facts == null }?.label
         ?: key.pkg?.takeIf { key.uid < 0 } ?: labels.label(key)
@@ -111,6 +116,7 @@ fun AppDetailScreen(
     var category by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var allDestinations by rememberSaveable(key) { mutableStateOf(false) }
     val list = rememberLazyListState()
+    var restoringScroll by remember { mutableStateOf(list.firstVisibleItemIndex > 0) }
     val ledger = state.ledger
     // Worked out away from the main thread: a month of records takes a moment.
     val activity by produceState<com.ybblab.jiumi.data.Activity?>(null, ledger, state.spans, key, category) {
@@ -134,6 +140,10 @@ fun AppDetailScreen(
     }
     val days = rememberTimelineDays(timeline?.days.orEmpty(), toggled.value)
 
+    // Measuring an incomplete list can clamp the saved scroll position before its rows return.
+    if (restoringScroll && (timeline == null || !managedLoaded || !wakeupsLoaded)) return
+
+    SideEffect { restoringScroll = false }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = list,
@@ -273,8 +283,8 @@ fun AppDetailScreen(
         val traffic = detail?.traffic
         val hasTraffic = traffic != null && traffic.total > 0
         if (destinations.isNotEmpty() || lookedUpOnly.isNotEmpty() || hasTraffic) {
-            item { GroupTitle(stringResource(R.string.section_network_activity), Modifier.padding(top = 24.dp)) }
-            item {
+            item(key = "network-title") { GroupTitle(stringResource(R.string.section_network_activity), Modifier.padding(top = 24.dp)) }
+            item(key = "network-destinations") {
                 Card {
                     if (hasTraffic) {
                         ListRow(stringResource(R.string.net_totals, formatBytes(traffic!!.tx), formatBytes(traffic.rx)),
@@ -326,10 +336,7 @@ fun AppDetailScreen(
         val groupIcons = detail?.groupIcons.orEmpty()
         timelineItems(days, timeline?.records, "app-$category", toggled::toggle) { item, first, last ->
             LogRow(item, routine, recordIcon(item, groupOf, groupIcons), app = null, first = first, last = last,
-                onClick = {
-                    list.requestScrollToItem(0)
-                    onOpenLog(LogEntry(key, item))
-                })
+                onClick = { onOpenLog(LogEntry(key, item)) })
         }
     }
     TimelineScrubber(list, days, Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing)

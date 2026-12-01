@@ -97,8 +97,6 @@ class Report(
     val systemSlots: List<SystemSlot> = emptyList()
 ) {
     internal val timelineSource = TimelineSource(timeline, LogEntry::item)
-    internal val latestNetwork = timeline.firstOrNull { it.item is TimelineItem.NetItem ||
-        (it.item as? TimelineItem.Segment)?.head is TimelineItem.NetItem }?.item?.t
 
     fun isRoutine(key: AppKey): Boolean = apps.firstOrNull { it.key == key }?.kind?.id in routineKinds
 

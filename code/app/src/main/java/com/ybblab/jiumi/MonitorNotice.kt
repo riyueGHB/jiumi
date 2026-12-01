@@ -11,6 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
+import android.text.format.DateFormat
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -22,10 +25,14 @@ import com.ybblab.jiumi.data.NoticeSummary
 import com.ybblab.jiumi.ui.AppLabels
 import com.ybblab.jiumi.ui.attentionNameRes
 import com.ybblab.jiumi.ui.formatCount
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Date
 
 /**
- * The notifications about monitoring: the persistent one while it runs (how long, the session's
- * counts when the user wants them, and a stop button at its end), one when it stopped under an open
+ * The notifications about monitoring: the persistent one while it runs (how long and the session's
+ * counts when the user wants them), one when it stopped under an open
  * session, and alerts for apps newly raised for attention. Each says only what was recorded; the
  * lock screen shows none of the apps.
  */
@@ -35,8 +42,9 @@ object MonitorNotice {
     private const val ALERT_ID = 2003
     private const val CHANNEL_MONITORING = "monitoring"
     private const val CHANNEL_ATTENTION = "attention"
-    private const val ACTION_STOP = "com.ybblab.jiumi.STOP_MONITORING"
-    /** A page to open, as MainActivity names its pages; only attention pages are opened from here. */
+    private const val HOUR_MS = 3_600_000L
+    internal const val DAY_MS = 24 * HOUR_MS
+    /** A page to open, as MainActivity names its pages. */
     const val EXTRA_ROUTE = "com.ybblab.jiumi.ROUTE"
     const val ROUTE_MONITOR = "monitor"
     const val ROUTE_ATTENTION = "attention:"
@@ -46,24 +54,27 @@ object MonitorNotice {
     /** The persistent notification for a session that began at [since]. */
     data class Running(val since: Long, val chronometerBase: Long, val summary: NoticeSummary?)
 
-    fun isStop(intent: Intent?): Boolean = intent?.action == ACTION_STOP
-
     fun running(context: Context, running: Running): Notification {
         val text = ContextCompat.getContextForLanguage(context)
         ensureChannels(context, text)
-        val stop = PendingIntent.getService(context, 1, Intent(context, MonitorNotificationService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE)
         val title = text.getString(R.string.notification_monitoring)
+        val elapsed = (SystemClock.elapsedRealtime() - running.chronometerBase).coerceAtLeast(0)
+        val longSession = elapsed >= DAY_MS
         val summary = running.summary
         // One level only: the status and running time, then the session's two figures (or when it
         // began, without a summary), short enough to show whole.
         val line = summary?.let { summaryLine(text, it) }
-            ?: text.getString(R.string.notification_started, android.text.format.DateFormat.getTimeFormat(text).format(running.since))
+            ?: text.getString(R.string.notification_started, startTime(text, running.since))
         val content = RemoteViews(context.packageName, R.layout.notification_monitoring).apply {
             setTextViewText(R.id.notification_title, title)
-            setChronometer(R.id.notification_elapsed, running.chronometerBase, null, true)
-            setOnClickPendingIntent(R.id.notification_stop, stop)
-            setContentDescription(R.id.notification_stop, text.getString(R.string.action_stop_monitoring))
+            setViewVisibility(R.id.notification_elapsed, if (longSession) View.GONE else View.VISIBLE)
+            setViewVisibility(R.id.notification_elapsed_long, if (longSession) View.VISIBLE else View.GONE)
+            if (longSession) {
+                setTextViewText(R.id.notification_elapsed_long, text.getString(R.string.duration_days_hours,
+                    elapsed / DAY_MS, elapsed / HOUR_MS % 24))
+            } else {
+                setChronometer(R.id.notification_elapsed, running.chronometerBase, null, true)
+            }
             setTextViewText(R.id.notification_text, line)
         }
         return NotificationCompat.Builder(context, CHANNEL_MONITORING)
@@ -83,8 +94,32 @@ object MonitorNotice {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             // Only how long and how much: no app is named, so the lock screen may show it as it is.
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(open(context, null))
+            .setContentIntent(open(context, ROUTE_MONITOR))
             .build()
+    }
+
+    /** Refresh at the next change the notification cannot render with its own chronometer. */
+    internal fun refreshDelay(running: Running, elapsedNow: Long, wallNow: Instant, zone: ZoneId): Long {
+        val elapsed = (elapsedNow - running.chronometerBase).coerceAtLeast(0)
+        val durationDelay = if (elapsed < DAY_MS) DAY_MS - elapsed else HOUR_MS - elapsed % HOUR_MS
+        if (running.summary != null) return durationDelay
+
+        val today = wallNow.atZone(zone).toLocalDate()
+        if (Instant.ofEpochMilli(running.since).atZone(zone).toLocalDate() != today) return durationDelay
+        val midnight = today.plusDays(1).atStartOfDay(zone).toInstant()
+        return minOf(durationDelay, (midnight.toEpochMilli() - wallNow.toEpochMilli()).coerceAtLeast(1))
+    }
+
+    private fun startTime(context: Context, since: Long): String {
+        val zone = ZoneId.systemDefault()
+        val start = Instant.ofEpochMilli(since).atZone(zone).toLocalDate()
+        val today = Instant.now().atZone(zone).toLocalDate()
+        if (start == today) return DateFormat.getTimeFormat(context).format(Date(since))
+
+        val locale = context.resources.configuration.locales[0]
+        val date = if (start.year == today.year) "MMMd" else "yMMMd"
+        val clock = if (DateFormat.is24HourFormat(context)) "Hm" else "hm"
+        return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, date + clock), locale).format(Date(since))
     }
 
     /** Posts the persistent notification again with new content; its service keeps it in the foreground. */
@@ -162,10 +197,10 @@ object MonitorNotice {
         return text.getString(R.string.notification_apps_more, named, formatCount(apps.size.toLong()))
     }
 
-    private fun open(context: Context, route: String?): PendingIntent {
+    private fun open(context: Context, route: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        route?.let { intent.putExtra(EXTRA_ROUTE, it) }
-        return PendingIntent.getActivity(context, route?.hashCode() ?: 0, intent,
+        intent.putExtra(EXTRA_ROUTE, route)
+        return PendingIntent.getActivity(context, route.hashCode(), intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 

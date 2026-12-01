@@ -37,7 +37,9 @@
     <string name="unpair_title">取消配对？</string>
     <string name="unpair_text">之后再启动监测服务需要重新输入配对码。本机已有的记录会保留。</string>
     <string name="state_persistent">系统常驻运行</string>
-    <string name="section_network">连接网络</string>
+    <string name="view_network">联网</string>
+    <string name="view_network_summary">应用汇总</string>
+    <string name="view_network_details">连接明细</string>
     <string name="connected_to">连接 %1$s</string>
     <string name="section_environment">环境</string>
     <string name="section_monitoring">监测</string>
@@ -51,12 +53,12 @@
     <string name="settings_management">应用管理</string>
     <string name="settings_notifications_summary">常驻通知、摘要与提醒</string>
     <string name="settings_domain_recording">域名记录</string>
-    <string name="settings_connection">连接</string>
+    <string name="settings_connection">连接与授权</string>
     <string name="settings_connection_summary">无线调试、网络调试、Shizuku 与 Root</string>
     <string name="settings_adb_options">备用连接</string>
     <string name="settings_records">日志</string>
     <string name="settings_records_summary">监测记录、导出与缓冲上限</string>
-    <string name="settings_management_summary">管理应用联网、停用与卸载</string>
+    <string name="settings_management_summary">应用排序、停用与卸载</string>
     <string name="settings_about_summary">版本、更新与开源许可</string>
     <string name="section_appearance">外观</string>
     <string name="settings_theme">主题</string>
@@ -160,7 +162,7 @@
     <string name="attention_rule_frequent_denied">同一个应用在任意连续 60 分钟内多次被系统拒绝访问同一类数据，次数达到同样的阈值。</string>
     <string name="kind_system_app">系统应用</string>
     <string name="badge_frequent_denied">%1$s 被系统拒绝 %2$s 次</string>
-    <string name="view_by_type">按类型</string>
+    <string name="view_categories">分类</string>
     <string name="rank_show_all">显示全部 %1$s 个应用</string>
     <string name="rank_routine">系统例行工作 %1$s 个</string>
     <string name="rank_routine_show">展开</string>
@@ -201,7 +203,7 @@
     <string name="duration_days_hours">%1$d 天 %2$d 小时</string>
     <string name="duration_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="duration_minutes">%1$d 分钟</string>
-    <string name="spool_note">数据在 App 读取前暂存在手机上；达到上限时先丢弃最早的记录。</string>
+    <string name="spool_note">待导入的监测记录暂存在手机存储中。达到上限或可用空间低于 512 MB 时，会先清理最早的缓冲记录。「不限制」也会在空间不足时清理。</string>
     <plurals name="interruptions">
         <item quantity="other">中断 %1$s 次</item>
     </plurals>
@@ -262,7 +264,7 @@
     <string name="settings_notice_persistent">常驻通知</string>
     <string name="settings_notice_summary">显示监测摘要</string>
     <string name="settings_notice_alerts">需要关注提醒</string>
-    <string name="settings_notice_desc">监测时在通知栏显示已监测的时长和停止按钮。摘要会加上这次监测的访问次数和后台次数；提醒会在有应用新出现需要关注的行为时通知你，同一次监测里，同一个应用的同一项只提醒一次。两者在亮屏时大约每分钟同步一次记录，会多用一点电。锁屏上不显示应用名。</string>
+    <string name="settings_notice_desc">监测时在通知栏显示已监测的时长，点按可打开监测页。摘要会加上这次监测的访问次数和后台次数；提醒会在有应用新出现需要关注的行为时通知你，同一次监测里，同一个应用的同一项只提醒一次。两者在亮屏时大约每分钟同步一次记录，会多用一点电。锁屏上不显示应用名。</string>
     <string name="settings_notice_off_desc">关闭后监测照常进行，状态只在揪咪里显示。</string>
     <string name="settings_notice_blocked">揪咪的通知已关闭，点按打开系统设置。</string>
     <string name="catd_location_precise">使用精确位置权限获取所在位置，可精确到几米，能看出你在哪栋楼、哪个门店。</string>
@@ -468,7 +470,7 @@
     <string name="settings_advanced_summary">隐藏任务卡片与专家模式</string>
     <string name="settings_hide_from_recents">隐藏任务卡片</string>
     <string name="settings_hide_from_recents_desc">开启后，揪咪会从系统最近任务中隐藏。</string>
-    <string name="settings_manage_identity">执行身份</string>
+    <string name="settings_manage_identity">应用的执行身份</string>
     <string name="manage_identity_root">Root</string>
     <string name="manage_identity_shell">shell</string>
     <string name="settings_manage_root_desc">停用、启用、卸载预装应用及恢复预装应用以 Root 身份执行，可更改系统限制 shell 操作的应用。自行安装的应用由 shell 卸载和恢复。</string>
@@ -517,6 +519,15 @@
     <string name="manage_process_unknown">无法确认操作完成时的进程状态。</string>
     <string name="settings_allow_remove">允许卸载预装应用</string>
     <string name="apps_filter_disabled">已停用</string>
+    <string name="apps_sort_title">应用排序</string>
+    <string name="apps_sort_name">按名称</string>
+    <string name="apps_sort_newest">从近到远</string>
+    <string name="apps_sort_oldest">从远到近</string>
+    <string name="apps_installed_at">安装时间</string>
+    <string name="apps_disabled_at">停用时间</string>
+    <string name="apps_deleted_at">卸载时间</string>
+    <string name="apps_sort_time_option">按%1$s（%2$s）</string>
+    <string name="apps_sort_desc">排序在各分类内生效。停用和卸载时间来自揪咪确认成功的操作记录，时间未知的应用排在各组末尾。</string>
     <plurals name="apps_package_total">
         <item quantity="other">%1$s 个包</item>
     </plurals>
@@ -718,7 +729,6 @@
     <string name="connected_to_many">连接 %1$s 等 %2$s 个目的地</string>
     <string name="key_destinations">目的地数</string>
     <string name="domain_lookup_only">只查询了域名，没看到连接</string>
-    <string name="view_by_app">按应用</string>
     <string name="filter_all">全部</string>
     <string name="filter_background">后台</string>
     <string name="about_website">官网</string>
@@ -819,8 +829,8 @@
     <string name="appop_write_settings">修改系统设置</string>
     <string name="appop_all_files">访问所有文件</string>
     <string name="appop_usage_stats">读取应用使用情况</string>
-    <string name="access_network_note">使用 Android 14 及以上系统自带的防火墙。手机重启后系统会清除规则，可在「设置 → 应用管理 → 应用联网管理清单」开启自动恢复。</string>
-    <string name="network_management_title">应用联网管理清单</string>
+    <string name="access_network_note">使用 Android 14 及以上系统自带的防火墙。手机重启后系统会清除规则，可在「设置 → 联网限制清单」开启自动恢复。</string>
+    <string name="network_management_title">联网限制清单</string>
     <string name="network_management_restore">重启后自动恢复联网限制</string>
     <string name="network_management_restore_desc">开启后，手机重启并连上监测探针时，揪咪会恢复清单中应用的联网限制。</string>
     <string name="network_management_empty">在应用的「联网管理」关闭「允许联网」后，应用会自动出现在这里。</string>
@@ -900,5 +910,5 @@
     <string name="attention_slot_none">没有需要关注的行为</string>
     <string name="attention_slot_apps">%1$d 个应用</string>
     <string name="notification_summary">访问 %1$s 次 · 后台 %2$s 次</string>
-    <string name="notification_started">%1$s 开始</string>
+    <string name="notification_started">开始于 %1$s</string>
 </resources>
