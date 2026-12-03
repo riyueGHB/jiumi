@@ -117,7 +117,7 @@ fun LogDetailScreen(
                     InsetDivider(start = 16.dp)
                     ListRow(
                         title = labels.label(entry.key),
-                        subtitle = listOfNotNull(summary?.let { kindName(it.kind) }, entry.key.pkg).joinToString(" · "),
+                        subtitle = entry.key.pkg,
                         leading = { AppIcon(labels, entry.key.pkg, 32) },
                         onClick = { onOpenApp(entry.key) }
                     ) { Chevron() }

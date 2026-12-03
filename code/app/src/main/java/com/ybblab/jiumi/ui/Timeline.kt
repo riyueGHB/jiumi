@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -104,13 +105,13 @@ internal fun ObserveTimelineScroll(controller: MonitorController, state: LazyLis
 internal data class DisplayDay(val data: TimelineDay, val offset: Int, val open: Boolean)
 
 @Composable
-internal fun rememberTimelineDays(days: List<TimelineDay>, toggled: List<Long>): List<DisplayDay> =
-    remember(days, toggled) { displayTimelineDays(days, toggled) }
+internal fun rememberTimelineDays(days: List<TimelineDay>, toggled: List<Long>, latestOnly: Boolean = false): List<DisplayDay> =
+    remember(days, toggled, latestOnly) { displayTimelineDays(days, toggled, latestOnly) }
 
-internal fun displayTimelineDays(days: List<TimelineDay>, toggled: List<Long>): List<DisplayDay> {
+internal fun displayTimelineDays(days: List<TimelineDay>, toggled: List<Long>, latestOnly: Boolean = false): List<DisplayDay> {
     var offset = 0
     return days.mapIndexed { index, day ->
-        val open = (days.size <= OPEN_DAYS || index == 0) != (day.time in toggled)
+        val open = (index == 0 || (!latestOnly && days.size <= OPEN_DAYS)) != (day.time in toggled)
         DisplayDay(day, offset, open).also { offset += 1 + if (open) day.count else 0 }
     }
 }
@@ -121,18 +122,21 @@ internal fun <T> LazyListScope.timelineItems(
     records: TimelinePages<T>?,
     prefix: String,
     onToggle: (Long) -> Unit,
+    stickyDates: Boolean = true,
     row: @Composable (entry: T, first: Boolean, last: Boolean) -> Unit
 ) {
     if (records == null) return
     for ((day, _, open) in days) {
         val dayKey = "$prefix-day-${day.time}"
         if (open) {
-            stickyHeader(key = dayKey) {
+            val header: @Composable LazyItemScope.() -> Unit = {
                 Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).clickable { onToggle(day.time) }
                     .padding(top = 20.dp)) {
                     DayTitle(day.time, day.count)
                 }
             }
+            if (stickyDates) stickyHeader(key = dayKey) { header() }
+            else item(key = dayKey, content = header)
             recordPageItems(records, day.start, day.count, prefix, row)
         } else {
             item(key = dayKey) { FoldedDay(day, Modifier.padding(top = 12.dp)) { onToggle(day.time) } }

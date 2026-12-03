@@ -268,22 +268,27 @@ private fun HeaderFigure(label: String, value: String?, unit: String, modifier: 
  * figures in even columns: the average, the busiest slot, and how many were in the background.
  */
 @Composable
-fun ActivityCard(
+internal fun ActivityCard(
     activity: Activity, range: Range, live: Boolean,
-    selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modifier
+    selected: Int?, onSelect: (Int?) -> Unit, modifier: Modifier = Modifier,
+    appTotals: AppBehaviorTotals? = null
 ) {
     val values = activity.values
     // A pick can outlast its slots: the range was rebuilt with fewer, longer ones.
     @Suppress("NAME_SHADOWING")
     val selected = selected?.takeIf { it in values.indices }
-    val known = values.withIndex().filter { it.value != null }
     val pickedValue = selected?.let { values[it] }
+    val showCurve = appTotals == null || activity.total > 0
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             HeaderFigure(
-                selected?.let { slotLabel(activity, it) } ?: stringResource(R.string.chart_total),
+                selected?.let { slotLabel(activity, it) }
+                    ?: stringResource(if (appTotals == null) R.string.chart_total else R.string.app_monitor_behavior_total),
                 when {
-                    selected == null -> formatCount(activity.total.toLong())
+                    selected == null -> {
+                        val count = formatCount(appTotals?.total ?: activity.total.toLong())
+                        if (appTotals?.lowerBound == true) stringResource(R.string.app_monitor_at_least, count) else count
+                    }
                     pickedValue == null -> null
                     else -> formatCount(pickedValue.toLong())
                 },
@@ -300,6 +305,15 @@ fun ActivityCard(
                 textAlign = TextAlign.End, modifier = Modifier.weight(1f)
             )
         }
+        if (appTotals != null) {
+            val note = stringResource(if (showCurve) R.string.app_monitor_timed_curve else R.string.app_monitor_all_times_unknown)
+            val refused = appTotals.refused.takeIf { it > 0 }?.let {
+                stringResource(R.string.app_monitor_refused_count, formatCount(it))
+            }
+            Text(listOfNotNull(note, refused).joinToString(" · "), style = chartLabel, color = Ink.secondary,
+                modifier = Modifier.padding(top = 4.dp))
+        }
+        if (!showCurve) return@Column
         Spacer(Modifier.height(12.dp))
         // While the range is still growing, its last slot is not over yet: drawn, it would always dip.
         // The line ends at the last whole slot; the totals above and below still count it.
@@ -320,6 +334,7 @@ fun ActivityCard(
             pendingLabel = pending, selected = selected, onSelect = onSelect)
         // A picked slot's note takes the axis's line: the long names need the whole width.
         val note = selected?.takeIf { values[it] != null }?.let { activity.hits[it] }
+            ?.takeIf { appTotals == null || it.total > 0 }
         Box(Modifier.fillMaxWidth()) {
             AxisLabels(axis(activity, range, live), Modifier.alpha(if (note == null) 1f else 0f))
             if (note != null) Text(attentionNote(note), style = chartLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -328,7 +343,7 @@ fun ActivityCard(
         Spacer(Modifier.height(14.dp))
         // The figures sit apart from the chart, each on a quiet tile of the same size, centred.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            figures(activity).forEach { (name, value, unit) ->
+            figures(activity, appTotals?.background).forEach { (name, value, unit) ->
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Ink.fill).padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -433,7 +448,7 @@ private fun whenLabel(activity: Activity, range: Range, i: Int): String = when {
  * and how many were made while the app was not in front of the user, which the rest of the page does not show.
  */
 @Composable
-private fun figures(activity: Activity): List<Triple<String, String, String>> {
+private fun figures(activity: Activity, background: Long?): List<Triple<String, String, String>> {
     val known = activity.values.filterNotNull()
     if (known.isEmpty()) return emptyList()
     val step = activity.buckets.stepMs
@@ -447,7 +462,7 @@ private fun figures(activity: Activity): List<Triple<String, String, String>> {
     return listOf(
         Triple(stringResource(R.string.chart_avg), formatCount((known.sum().toDouble() / known.size).roundToInt().toLong()), unit),
         Triple(stringResource(R.string.chart_peak), formatCount(known.max().toLong()), stringResource(R.string.chart_unit_times)),
-        Triple(stringResource(R.string.chart_background), formatCount(activity.backgroundTotal.toLong()), stringResource(R.string.chart_unit_times))
+        Triple(stringResource(R.string.chart_background), formatCount(background ?: activity.backgroundTotal.toLong()), stringResource(R.string.chart_unit_times))
     )
 }
 

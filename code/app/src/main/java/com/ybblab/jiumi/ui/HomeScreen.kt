@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
-import com.ybblab.jiumi.data.AppKind
 import com.ybblab.jiumi.data.Attention
 import com.ybblab.jiumi.data.AttentionRules
 import androidx.compose.foundation.clickable
@@ -65,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -114,6 +114,7 @@ internal fun HomeScreen(
     onOpenApp: (AppKey) -> Unit,
     onOpenPairing: () -> Unit,
     onOpenNetwork: () -> Unit,
+    historicalSessionId: Long?,
     onBack: (() -> Unit)?,
     showService: Boolean,
     onServiceShown: () -> Unit
@@ -167,18 +168,24 @@ internal fun HomeScreen(
     val days = rememberTimelineDays(timeline?.days.orEmpty(), visibleDays.value)
     val bottom = 32.dp + LocalTabBarInset.current
     val density = LocalDensity.current
-    var filterSpacing by rememberSaveable(built) { mutableIntStateOf(0) }
-    var switchingFilter by rememberSaveable(built) { mutableStateOf(false) }
-    LaunchedEffect(timeline, filterQuery) {
-        if (activeView != HomeView.TIMELINE || !switchingFilter || timeline == null || timelineSnapshot.query != filterQuery) return@LaunchedEffect
-        // Wait for the new rows to lay out before trimming space a short result needs below it.
+    var switchSpacing by rememberSaveable(built) { mutableIntStateOf(0) }
+    var settlingSwitch by rememberSaveable(built) { mutableStateOf(false) }
+    fun holdScrollForSwitch() {
+        // The selector is visible during a switch. Preserve the shared header's offset
+        // even if its new list is short or the timeline is still being prepared.
+        list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        switchSpacing = list.layoutInfo.viewportSize.height
+        settlingSwitch = true
+    }
+    LaunchedEffect(activeView, networkByApp, timeline, filterQuery) {
+        if (!settlingSwitch || (showTimeline && (timeline == null || timelineSnapshot.query != filterQuery))) return@LaunchedEffect
         withFrameNanos {}
         withFrameNanos {}
         val layout = list.layoutInfo
-        val last = layout.visibleItemsInfo.firstOrNull { it.index == layout.totalItemsCount - 2 }
-        val gap = last?.let { layout.viewportEndOffset - it.offset - it.size - with(density) { bottom.roundToPx() } }
-        filterSpacing = (gap ?: 0).coerceIn(0, filterSpacing)
-        switchingFilter = false
+        val spacer = layout.visibleItemsInfo.firstOrNull { it.key == "switch-space" }
+        val gap = spacer?.let { layout.viewportEndOffset - layout.afterContentPadding - it.offset }
+        switchSpacing = (gap ?: 0).coerceIn(0, switchSpacing)
+        settlingSwitch = false
     }
 
     val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.canScrollBackward } }
@@ -189,8 +196,11 @@ internal fun HomeScreen(
             }
         }
     }
-    HidingTopBar(stringResource(R.string.tab_monitor), scrolled, leading = backButton) { top ->
-    if (showTimeline && timeline == null && restoringScroll && !showService) {
+    val history = historicalSessionId != null
+    val pageTitle = if (history) R.string.settings_sessions else R.string.tab_monitor
+    HidingTopBar(stringResource(pageTitle), scrolled, leading = backButton) { top ->
+    if (history && (built != Range.SESSION || state.session?.session?.id != historicalSessionId)) return@HidingTopBar
+    if (showTimeline && ledger != null && timeline == null && restoringScroll && !showService) {
         return@HidingTopBar
     }
     SideEffect { restoringScroll = false }
@@ -204,12 +214,19 @@ internal fun HomeScreen(
     ) {
         // The monitoring service: running, interrupted, or ready to start once Wireless debugging is paired.
         val session = state.session
-        item {
+        item(key = "monitor-status") {
             // Never empty, even in the first frame before the card is measured: the list holds its place
             // by the first row it can see, and would otherwise keep the next one there and push the card
             // (with its progress and messages) above the screen as it grows.
             Box(Modifier.fillMaxWidth().heightIn(min = 1.dp)) {
                 when {
+                    history && session != null -> Card {
+                        ListRow(
+                            title = sessionSpan(session.session.start, session.session.end),
+                            subtitle = stringResource(R.string.session_coverage, formatDuration(session.coverage.coveredMs)),
+                            leading = { IconTile(JiumiIcons.History) }
+                        )
+                    }
                     state.sessionOpen && state.running && !pairingFlow && (state.problem == null || state.problem == Problem.STOP) -> SessionStrip(state, controller)
                     state.sessionOpen && !state.running &&
                         (paired || state.method == com.ybblab.jiumi.access.AccessMethod.NETWORK) && !pairingFlow && session != null ->
@@ -219,7 +236,7 @@ internal fun HomeScreen(
             }
         }
 
-        item {
+        if (!history) item(key = "monitor-range") {
             Segmented(
                 Range.entries.map { rangeLabel(it, session) },
                 selected = state.range.ordinal,
@@ -231,28 +248,36 @@ internal fun HomeScreen(
         if (ledger == null || ledger.apps.isEmpty()) {
             // Nothing recorded yet: the status above already says what to do, so only a running
             // monitor adds a word here.
-            if (state.running) {
-                item { Spacer(Modifier.height(24.dp)) }
-                item { EmptyCard(stringResource(R.string.record_empty_running)) }
+            if (history || state.running) {
+                item {
+                    Spacer(Modifier.height(24.dp))
+                    EmptyCard(stringResource(if (history) R.string.timeline_empty else R.string.record_empty_running))
+                }
             }
             return@LazyColumn
         }
 
-        if (activity != null) item {
+        if (activity != null) item(key = "monitor-activity") {
             Surface(shape = AppShapes.Card, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(top = RANGE_GAP)) {
                 ActivityCard(activity, built, live, picked, { picked = it })
             }
         }
 
-        item {
+        item(key = "monitor-attention") {
             Box(Modifier.padding(top = RANGE_GAP)) { AttentionCard(ledger.attention, onOpenAttention, activity) }
         }
 
-        item {
+        item(key = "monitor-views") {
             ViewTabs(
                 HomeView.entries.map { stringResource(it.label) },
                 selected = activeView.ordinal,
-                onSelect = { view = HomeView.entries[it].name },
+                onSelect = {
+                    val next = HomeView.entries[it].name
+                    if (view != next) {
+                        holdScrollForSwitch()
+                        view = next
+                    }
+                },
                 modifier = Modifier.padding(top = 32.dp, bottom = 8.dp)
             )
         }
@@ -264,9 +289,7 @@ internal fun HomeScreen(
                         Modifier.padding(top = 4.dp)) {
                         val next = TimelineFilter.entries[it].name
                         if (filter != next) {
-                            // Measure at the existing offset even when the new filter removes most of the list.
-                            filterSpacing = list.layoutInfo.viewportSize.height
-                            switchingFilter = true
+                            holdScrollForSwitch()
                             filter = next
                         }
                     }
@@ -281,9 +304,6 @@ internal fun HomeScreen(
                         app = entry.key to labels, first = first, last = last,
                         onClick = { onOpenLog(entry) }
                     )
-                }
-                if (filterSpacing > 0) item(key = "timeline-space") {
-                    Spacer(Modifier.height(with(density) { filterSpacing.toDp() }))
                 }
             }
             HomeView.APPS -> {
@@ -350,7 +370,13 @@ internal fun HomeScreen(
                         listOf(stringResource(R.string.view_network_summary), stringResource(R.string.view_network_details)),
                         selected = if (networkByApp) 0 else 1,
                         modifier = Modifier.padding(top = 4.dp)
-                    ) { networkByApp = it == 0 }
+                    ) {
+                        val next = it == 0
+                        if (networkByApp != next) {
+                            holdScrollForSwitch()
+                            networkByApp = next
+                        }
+                    }
                 }
                 if (networkByApp) {
                     val apps = ledger.networkApps
@@ -375,11 +401,14 @@ internal fun HomeScreen(
                 }
             }
         }
+        if (switchSpacing > 0) item(key = "switch-space") {
+            Spacer(Modifier.height(with(density) { switchSpacing.toDp() }))
+        }
     }
-    if (showTimeline) {
+    if (showTimeline) key(activeView) {
         TimelineScrubber(list, days, Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(top = top + 8.dp, bottom = 16.dp + LocalTabBarInset.current),
-            trailingItems = if (!networkTimeline && filterSpacing > 0) 1 else 0)
+            trailingItems = if (switchSpacing > 0) 1 else 0)
     }
     }
     }
@@ -399,7 +428,7 @@ private enum class HomeView(val label: Int) {
  * The timeline shows everything or what happened in the background. Categories groups behavior by kind.
  * What Android refused gave the app nothing, so it is marked on its row, not filtered for.
  */
-private enum class TimelineFilter(val label: Int) {
+internal enum class TimelineFilter(val label: Int) {
     ALL(R.string.filter_all), BACKGROUND(R.string.filter_background);
 
     fun matches(item: TimelineItem): Boolean = when (this) {
@@ -410,7 +439,7 @@ private enum class TimelineFilter(val label: Int) {
 
 /** A row of small choices, one picked: filled when picked, quiet otherwise. */
 @Composable
-private fun FilterChips(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+internal fun FilterChips(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
@@ -853,16 +882,6 @@ fun Badges(content: @Composable () -> Unit) {
         content()
     }
 }
-
-@Composable
-fun kindName(kind: AppKind): String = stringResource(
-    when (kind) {
-        AppKind.THIRD_PARTY -> R.string.kind_third_party
-        AppKind.PREINSTALLED -> R.string.kind_preinstalled
-        AppKind.SYSTEM_APP -> R.string.kind_system_app
-        AppKind.SYSTEM -> R.string.kind_system
-    }
-)
 
 @Composable
 fun attentionName(id: String): String = stringResource(attentionNameRes(id))

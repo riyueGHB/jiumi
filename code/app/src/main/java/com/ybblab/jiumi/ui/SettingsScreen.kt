@@ -155,8 +155,7 @@ internal fun SettingsSectionScreen(
     onOpenNetwork: () -> Unit,
     onOpenMonitoringExclusions: () -> Unit,
     onOpenAppSort: () -> Unit,
-    onHideFromRecentsChange: (Boolean) -> Unit,
-    onOpenMonitor: () -> Unit
+    onHideFromRecentsChange: (Boolean) -> Unit
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val selectedMethod = state.method
@@ -175,7 +174,7 @@ internal fun SettingsSectionScreen(
                                 TrailingValue(stringResource(if (state.manageAsRoot) R.string.manage_identity_root else R.string.manage_identity_shell))
                             }
                         }
-                        GroupFooter(stringResource(if (state.manageAsRoot) R.string.settings_manage_root_desc else R.string.settings_manage_shell_desc))
+                        GroupFooter(stringResource(R.string.settings_manage_identity_desc))
                         Spacer(Modifier.height(16.dp))
                     }
                     item {
@@ -305,10 +304,8 @@ internal fun SettingsSectionScreen(
                 SettingsSection.MONITORING -> {
                     item {
                         Card {
-                            // Where the monitor stands, as the Monitor tab shows it at the same moment; tapped,
-                            // that tab, where it is started and stopped.
                             val failed = state.problem != null && !state.running && state.busy == null
-                            ListRow(stringResource(R.string.row_service), leading = { IconTile(JiumiIcons.Shield) }, onClick = onOpenMonitor) {
+                            ListRow(stringResource(R.string.row_service), leading = { IconTile(JiumiIcons.Shield) }) {
                                 TrailingValue(when {
                                     state.busy == MonitorController.Busy.STOPPING -> stringResource(R.string.service_stopping)
                                     state.busy == MonitorController.Busy.STARTING && state.pairingState == PairingState.CONNECTING ->
@@ -319,7 +316,6 @@ internal fun SettingsSectionScreen(
                                     failed -> stringResource(R.string.service_failed)
                                     else -> stringResource(R.string.hero_idle)
                                 }, color = if (failed) StatusWarning else MaterialTheme.colorScheme.onSurfaceVariant)
-                                Chevron()
                             }
                         }
                         if (state.problem != null && !state.running && state.busy == null) statusMessage(state)?.let { GroupFooter(it, warning = true) }
@@ -540,9 +536,9 @@ fun SpoolScreen(controller: MonitorController, onBack: () -> Unit) {
     }
 }
 
-/** Every monitoring session; choosing one shows its report. */
+/** Monitoring history with an explicit action to open a session report. */
 @Composable
-fun SessionsScreen(controller: MonitorController, onBack: () -> Unit, onChosen: () -> Unit) {
+fun SessionsScreen(controller: MonitorController, onBack: () -> Unit, onOpenSession: (Long) -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
     val sessions by androidx.compose.runtime.produceState<List<MonitorController.SessionView>?>(null, state.ledger) {
         value = controller.sessions()
@@ -568,8 +564,12 @@ fun SessionsScreen(controller: MonitorController, onBack: () -> Unit, onChosen: 
                                 if (s.coverage.partialTrace) stringResource(R.string.session_partial_trace) else null
                             ).joinToString(" · "),
                             leading = { IconTile(JiumiIcons.History) },
-                            onClick = { controller.selectSession(s.session.id); onChosen() }
-                        ) { Chevron() }
+                            extra = {
+                                androidx.compose.material3.TextButton(onClick = { onOpenSession(s.session.id) }) {
+                                    Text(stringResource(R.string.session_view_report))
+                                }
+                            }
+                        )
                     }
                 }
             }

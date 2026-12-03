@@ -156,13 +156,14 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
     extra: (@Composable ColumnScope.() -> Unit)? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    minHeight: Dp = 48.dp,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 48.dp)
+            .heightIn(min = minHeight)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

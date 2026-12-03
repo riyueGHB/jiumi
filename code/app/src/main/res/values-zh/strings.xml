@@ -255,7 +255,6 @@
     <string name="sent_unattended_badge">在后台上传 %1$s</string>
     <string name="summary_unattended">在后台进行 %1$s 次</string>
     <string name="summary_denied">%1$s 次被系统拒绝</string>
-    <string name="section_did">行为</string>
     <string name="notification_monitoring">正在监测</string>
     <string name="notification_channel_monitoring">监测状态</string>
     <string name="notification_interrupted_text">打开揪咪恢复监测，或结束这次监测。</string>
@@ -264,7 +263,7 @@
     <string name="settings_notice_persistent">常驻通知</string>
     <string name="settings_notice_summary">显示监测摘要</string>
     <string name="settings_notice_alerts">需要关注提醒</string>
-    <string name="settings_notice_desc">监测时在通知栏显示已监测的时长，点按可打开监测页。摘要会加上这次监测的访问次数和后台次数；提醒会在有应用新出现需要关注的行为时通知你，同一次监测里，同一个应用的同一项只提醒一次。两者在亮屏时大约每分钟同步一次记录，会多用一点电。锁屏上不显示应用名。</string>
+    <string name="settings_notice_desc">监测时在通知栏显示已监测的时长，点按可打开监测页。摘要会加上这次监测的访问次数和后台次数；提醒会在有应用新出现需要关注的行为时通知你，同一次监测里，同一个应用的同一项只提醒一次。两者在亮屏时大约每分钟同步一次记录，会多用一点电。锁屏上不显示应用名。开启常驻通知有助于揪咪在后台持续运行。</string>
     <string name="settings_notice_off_desc">关闭后监测照常进行，状态只在揪咪里显示。</string>
     <string name="settings_notice_blocked">揪咪的通知已关闭，点按打开系统设置。</string>
     <string name="catd_location_precise">使用精确位置权限获取所在位置，可精确到几米，能看出你在哪栋楼、哪个门店。</string>
@@ -434,7 +433,6 @@
     <string name="store_com_android_providers_calendar">日历数据库</string>
     <string name="store_com_android_providers_media_module">媒体库</string>
     <string name="provider_action">%1$s（%2$s）</string>
-    <string name="section_network_activity">网络活动</string>
     <string name="net_totals">上传 %1$s · 下载 %2$s</string>
     <string name="show_all_destinations">显示全部 %1$s 个</string>
     <string name="badge_from_system">由权限使用记录补入</string>
@@ -442,15 +440,23 @@
     <string name="badge_system_background">权限使用记录：在后台 %1$s 次</string>
     <string name="badge_system_total">权限使用记录：%1$s 次</string>
     <string name="vendor_op">厂商私有权限 %1$s（含义未公开）</string>
-    <string name="section_system_counts">权限使用记录里的次数</string>
-    <string name="system_counts_row">前台 %1$s 次 · 后台 %2$s 次</string>
-    <string name="system_counts_row_refused">前台 %1$s 次 · 后台 %2$s 次 · 被拒绝 %3$s 次</string>
-    <string name="system_counts_note">这些次数来自手机的权限使用记录，包括揪咪无法实时监测的时段。同一时段内可能重复的部分只计一次，因此次数可能偏低。系统只保留每个时段的总数，越早的时段越长。“后台”指应用不在使用中。</string>
-    <string name="section_wakeups">唤醒手机</string>
-    <string name="wakeups_total">唤醒手机 %1$s 次</string>
-    <string name="wakeups_since_boot">从这次开机算起，已开机 %1$s</string>
-    <string name="wakeup_receiver_row">%1$s 次 · %2$s</string>
-    <string name="wakeups_note">这是系统闹钟服务从这次开机起的统计：这个应用的闹钟每把休眠中的手机叫醒一次，就记一次。手机本来就醒着时响的闹钟不算在内。</string>
+    <string name="app_monitor_background_count">后台 %1$s 次</string>
+    <string name="app_monitor_refused_count">拒绝 %1$s 次</string>
+    <string name="app_monitor_at_least">至少 %1$s</string>
+    <string name="app_monitor_behavior_total">行为总计</string>
+    <string name="app_monitor_timed_curve">曲线按已知时间绘制</string>
+    <string name="app_monitor_clear_filter">清除筛选</string>
+    <string name="app_monitor_summary_only">仅有汇总</string>
+    <string name="app_monitor_recorded">记录到 %1$s</string>
+    <string name="app_monitor_some_times_unknown">部分记录的具体时间未知。</string>
+    <string name="app_monitor_all_times_unknown">具体时间未知。</string>
+    <string name="app_monitor_wakeups_unavailable">唤醒记录暂不可用。</string>
+    <string name="app_monitor_wakeups_scope">本次开机以来 · 定时触发</string>
+    <string name="app_monitor_download">下载</string>
+    <string name="app_monitor_destinations">连接去向</string>
+    <string name="app_monitor_dns_only">仅观测到域名查询</string>
+    <string name="section_wakeups">唤醒设备</string>
+    <string name="wakeups_note">应用设定的闹钟使设备从休眠中恢复运行时，Android 记一次。</string>
     <string name="shared_uid_note">这个身份（UID %2$s）由 %1$s 个组件共用：%3$s。网络连接和流量只能对应到身份，分不出是其中哪一个发起的。</string>
     <plurals name="dest_conversations">
         <item quantity="other">%1$s 次连接</item>
@@ -470,11 +476,10 @@
     <string name="settings_advanced_summary">隐藏任务卡片与专家模式</string>
     <string name="settings_hide_from_recents">隐藏任务卡片</string>
     <string name="settings_hide_from_recents_desc">开启后，揪咪会从系统最近任务中隐藏。</string>
-    <string name="settings_manage_identity">应用的执行身份</string>
+    <string name="settings_manage_identity">应用管理身份</string>
     <string name="manage_identity_root">Root</string>
     <string name="manage_identity_shell">shell</string>
-    <string name="settings_manage_root_desc">停用、启用、卸载预装应用及恢复预装应用以 Root 身份执行，可更改系统限制 shell 操作的应用。自行安装的应用由 shell 卸载和恢复。</string>
-    <string name="settings_manage_shell_desc">应用管理以 shell 身份执行。手机可能限制部分系统应用的操作。使用 Root 或以 Root 启动的 Shizuku，可用 Root 停用、启用应用，以及卸载、恢复预装应用。</string>
+    <string name="settings_manage_identity_desc">执行身份会影响可停用或恢复的系统应用。</string>
     <string name="manage_action_disable">停用</string>
     <string name="manage_action_enable">启用</string>
     <string name="manage_action_unsuspend">解除挂起</string>
@@ -728,7 +733,6 @@
     <string name="settings_domains_stopped">VPN 未在运行，可能被其他 VPN 替换了。关掉再打开即可恢复。</string>
     <string name="connected_to_many">连接 %1$s 等 %2$s 个目的地</string>
     <string name="key_destinations">目的地数</string>
-    <string name="domain_lookup_only">只查询了域名，没看到连接</string>
     <string name="filter_all">全部</string>
     <string name="filter_background">后台</string>
     <string name="about_website">官网</string>
@@ -911,4 +915,6 @@
     <string name="attention_slot_apps">%1$d 个应用</string>
     <string name="notification_summary">访问 %1$s 次 · 后台 %2$s 次</string>
     <string name="notification_started">开始于 %1$s</string>
+
+    <string name="session_view_report">查看该次监测</string>
 </resources>

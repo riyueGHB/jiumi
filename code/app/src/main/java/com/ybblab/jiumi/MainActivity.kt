@@ -27,6 +27,7 @@ import com.ybblab.jiumi.data.AppKey
 import com.ybblab.jiumi.data.LogEntry
 import com.ybblab.jiumi.ui.LogDetailScreen
 import com.ybblab.jiumi.ui.OpenedLogs
+import com.ybblab.jiumi.MonitorController.Range
 import com.ybblab.jiumi.ui.AppDetailScreen
 import com.ybblab.jiumi.ui.AppLabels
 import com.ybblab.jiumi.ui.AccessKind
@@ -117,6 +118,7 @@ class MainActivity : AppCompatActivity() {
                 val pages = rememberSaveableStateHolder()
                 var showMonitorService by rememberSaveable { mutableStateOf(false) }
                 val homeTimeline = remember { TimelineSnapshot<LogEntry>() }
+                var historyReturnRange by rememberSaveable { mutableStateOf<Range?>(null) }
                 val groupTimelines = remember { mutableMapOf<String, TimelineSnapshot<LogEntry>>() }
                 val push = { route: String -> stack = stack + route }
                 // A page's state is keyed by its depth too: the same page can be open twice in the stack.
@@ -126,7 +128,12 @@ class MainActivity : AppCompatActivity() {
                     pages.removeState(key)
                     groupTimelines.remove(key)
                 }
+                fun leaveHistory() {
+                    historyReturnRange?.let { controller.setRange(it) }
+                    historyReturnRange = null
+                }
                 val pop = {
+                    if (stack.lastOrNull()?.startsWith("session:") == true) leaveHistory()
                     if (stack.lastOrNull() == "pairing-code") controller.cancelInAppPairing()
                     removePage(stack.size)
                     stack = stack.dropLast(1)
@@ -137,29 +144,36 @@ class MainActivity : AppCompatActivity() {
                     push("access:${kind.name}|${key.uid}|${key.pkg.orEmpty()}")
                 }
                 val openLog = { entry: LogEntry -> push("log:${OpenedLogs.put(entry)}") }
-                val monitorContent: @Composable ((() -> Unit)?) -> Unit = { onBack ->
-                    HomeScreen(
-                        controller = controller,
-                        labels = labels,
-                        timelineSnapshot = homeTimeline,
-                        onOpenGroup = { push("group:$it") },
-                        onOpenAttention = { push("attention:$it") },
-                        onOpenLog = openLog,
-                        onOpenApp = openApp,
-                        onOpenPairing = { push("pairing") },
-                        onOpenNetwork = { push("network-adb") },
-                        onBack = onBack,
-                        showService = showMonitorService,
-                        onServiceShown = { showMonitorService = false }
-                    )
-                }
+                val monitorContent: @Composable (Long?, TimelineSnapshot<LogEntry>, (() -> Unit)?) -> Unit =
+                    { sessionId, snapshot, onBack ->
+                        HomeScreen(
+                            controller = controller,
+                            labels = labels,
+                            timelineSnapshot = snapshot,
+                            onOpenGroup = { push("group:$it") },
+                            onOpenAttention = { push("attention:$it") },
+                            onOpenLog = openLog,
+                            onOpenApp = openApp,
+                            onOpenPairing = { push("pairing") },
+                            onOpenNetwork = { push("network-adb") },
+                            historicalSessionId = sessionId,
+                            onBack = onBack,
+                            showService = sessionId == null && showMonitorService,
+                            onServiceShown = { showMonitorService = false }
+                        )
+                    }
                 val top = stack.lastOrNull()
+                val historyId = stack.firstOrNull { it.startsWith("session:") }?.substringAfter(':')?.toLong()
+                LaunchedEffect(historyId) {
+                    if (historyId != null) controller.setRange(Range.SESSION, historyId)
+                }
                 val setupDone by preferences.setupDone.collectAsStateWithLifecycle()
                 val route by requestedRoute.collectAsStateWithLifecycle()
                 LaunchedEffect(route, setupDone) {
                     val r = route ?: return@LaunchedEffect
                     if (!setupDone) return@LaunchedEffect
                     if (top == "pairing-code") controller.cancelInAppPairing()
+                    leaveHistory()
                     (1..stack.size).forEach(::removePage)
                     tab = Tab.MONITOR
                     showMonitorService = r == MonitorNotice.ROUTE_MONITOR
@@ -195,7 +209,7 @@ class MainActivity : AppCompatActivity() {
                     top == null -> TabScaffold(tab, onSelect = { tab = it }) { selected ->
                         // Each tab keeps its own scroll and choices while another is shown.
                         pages.SaveableStateProvider("tab|${selected.name}") { when (selected) {
-                            Tab.MONITOR -> monitorContent(null)
+                            Tab.MONITOR -> monitorContent(null, homeTimeline, null)
                             Tab.APPS -> AppsScreen(controller, preferences, labels, onOpenApp = openApp,
                                 onOpenModule = { push("apex:$it") })
                             Tab.SETTINGS -> SettingsScreen(
@@ -208,7 +222,10 @@ class MainActivity : AppCompatActivity() {
                             )
                         } }
                     }
-                    top == "monitor-service" -> monitorContent(pop)
+                    top.startsWith("session:") -> {
+                        val snapshot = remember(top) { TimelineSnapshot<LogEntry>() }
+                        monitorContent(historyId, snapshot, pop)
+                    }
                     top.startsWith("app:") -> {
                         val (uid, pkg) = top.removePrefix("app:").split('|', limit = 2)
                         val key = AppKey(uid.toInt(), pkg.ifEmpty { null })
@@ -250,8 +267,7 @@ class MainActivity : AppCompatActivity() {
                             onHideFromRecentsChange = { hide ->
                                 preferences.setHideFromRecents(hide)
                                 applyRecentsVisibility()
-                            },
-                            onOpenMonitor = { push("monitor-service") }
+                            }
                         )
                     }
                     top == "network-adb" -> NetworkAdbScreen(controller, onBack = pop)
@@ -269,11 +285,14 @@ class MainActivity : AppCompatActivity() {
                     top == "licenses" -> LicensesScreen(onBack = pop, onOpenNotice = { push("notice:$it") })
                     top.startsWith("notice:") -> NoticeScreen(top.removePrefix("notice:").toInt(), onBack = pop)
                     top == "export" -> ExportScreen(controller, labels, onBack = pop)
-                    top == "sessions" -> SessionsScreen(controller, onBack = pop, onChosen = {
-                        (1..stack.size).forEach(::removePage); stack = listOf()
+                    top == "sessions" -> SessionsScreen(controller, onBack = pop, onOpenSession = { id ->
+                        historyReturnRange = controller.state.value.range
+                        controller.setRange(Range.SESSION, id)
+                        push("session:$id")
                     })
                     top == "theme" -> ThemeScreen(preferences, onBack = pop)
                     top == "language" -> LanguageScreen(preferences, onBack = pop)
+                    else -> LaunchedEffect(top) { pop() }
                 } }
             }
         }

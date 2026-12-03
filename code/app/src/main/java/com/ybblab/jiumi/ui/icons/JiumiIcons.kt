@@ -20,6 +20,14 @@ import androidx.compose.ui.unit.dp
  * Full license: assets/licenses/lucide-LICENSE.txt.
  */
 internal object JiumiIcons {
+    val Microphone: ImageVector by lazy {
+        outlineIcon("Microphone",
+            "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0Z",
+            "M5 10v1a7 7 0 0 0 14 0v-1",
+            "M12 18v4",
+        )
+    }
+
     // Lucide: plus.
     val Add: ImageVector by lazy {
         outlineIcon("Add",

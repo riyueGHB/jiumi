@@ -56,7 +56,8 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
             entries: List<LogEntry>, attention: List<Attention>, apps: List<AppSummary>,
             from: Long, to: Long, spans: List<LongRange>, system: List<SystemSlot> = emptyList(),
             category: String? = null, routineKinds: Set<String> = emptySet(),
-            offsetMs: (Long) -> Long = Behavior::localOffset
+            offsetMs: (Long) -> Long = Behavior::localOffset,
+            includeRefused: Boolean = true
         ): Activity {
             // Routine system callers have no app state to speak of: their records never count as background.
             val routine = apps.filter { it.kind.id in routineKinds }.map { it.key }.toSet()
@@ -68,7 +69,10 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
             val flat = entries.flatMap { e ->
                 ((e.item as? TimelineItem.Segment)?.members ?: listOf(e.item)).filter(::keep).map { LogEntry(e.key, it) }
             }
-            val buckets = Behavior.chart(flat.map { it.item }, from, to, offsetMs = offsetMs)
+            val plotted = flat.mapNotNull { entry ->
+                entry.item.takeIf { includeRefused || (it as? TimelineItem.AccessItem)?.access?.denied != true }
+            }
+            val buckets = Behavior.chart(plotted, from, to, offsetMs = offsetMs)
             val covered = BooleanArray(buckets.size)
             spans.forEach { span ->
                 val a = maxOf(span.first, from)

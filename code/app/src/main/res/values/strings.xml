@@ -260,7 +260,6 @@
     <string name="sent_unattended_badge">Sent %1$s in the background</string>
     <string name="summary_unattended">Done in the background ×%1$s</string>
     <string name="summary_denied">%1$s refused by Android</string>
-    <string name="section_did">Behaviors</string>
     <string name="notification_monitoring">Monitoring</string>
     <string name="notification_channel_monitoring">Monitoring</string>
     <string name="notification_interrupted_text">Open Jiumi to resume monitoring or end the session.</string>
@@ -269,7 +268,7 @@
     <string name="settings_notice_persistent">Persistent notification</string>
     <string name="settings_notice_summary">Show summary</string>
     <string name="settings_notice_alerts">Attention alerts</string>
-    <string name="settings_notice_desc">While monitoring, the notification shows how long it has run. Tap it to open the Monitor screen. The summary adds this session\'s accesses and how many were in the background; alerts tell you when an app is newly raised for attention, once per app and item in each session. Both keep the record up to date about once a minute while the screen is on, which uses a little more battery. The lock screen shows no app names.</string>
+    <string name="settings_notice_desc">While monitoring, the notification shows how long it has run. Tap it to open the Monitor screen. The summary adds this session\'s accesses and how many were in the background; alerts tell you when an app is newly raised for attention, once per app and item in each session. Both keep the record up to date about once a minute while the screen is on, which uses a little more battery. The lock screen shows no app names. Keeping the persistent notification on helps Jiumi keep running in the background.</string>
     <string name="settings_notice_off_desc">Monitoring goes on without the notification; its status shows only in Jiumi.</string>
     <string name="settings_notice_blocked">Notifications from Jiumi are turned off. Tap to open the system settings.</string>
     <string name="catd_location_precise">Gets your location through the precise location permission, down to a few metres: which building or shop you are in.</string>
@@ -439,7 +438,6 @@
     <string name="store_com_android_providers_calendar">calendar database</string>
     <string name="store_com_android_providers_media_module">media library</string>
     <string name="provider_action">%1$s (%2$s)</string>
-    <string name="section_network_activity">Network activity</string>
     <string name="net_totals">Sent %1$s · Received %2$s</string>
     <string name="show_all_destinations">Show all %1$s</string>
     <string name="badge_from_system">Filled in from the permission usage record</string>
@@ -447,15 +445,23 @@
     <string name="badge_system_background">Permission usage record: in the background ×%1$s</string>
     <string name="badge_system_total">Permission usage record: ×%1$s</string>
     <string name="vendor_op">Maker\'s own permission %1$s (meaning not published)</string>
-    <string name="section_system_counts">Counts in the permission usage record</string>
-    <string name="system_counts_row">In front ×%1$s · in the background ×%2$s</string>
-    <string name="system_counts_row_refused">In front ×%1$s · in the background ×%2$s · refused ×%3$s</string>
-    <string name="system_counts_note">These counts come from Android\'s permission usage records and include periods when Jiumi could not observe activity live. Where permission counts may overlap in the same period, Jiumi shows a lower bound. Android keeps totals for each period, and older periods are longer. Background means the app was out of use.</string>
-    <string name="section_wakeups">Waking the phone</string>
-    <string name="wakeups_total">Woke the phone %1$s times</string>
-    <string name="wakeups_since_boot">Since the phone started, %1$s ago</string>
-    <string name="wakeup_receiver_row">%1$s times · %2$s</string>
-    <string name="wakeups_note">Android\'s alarm service counts these since the phone last started: each time one of this app\'s alarms woke the phone from sleep to run it. Alarms that went off while the phone was already awake aren\'t counted.</string>
+    <string name="app_monitor_background_count">Background ×%1$s</string>
+    <string name="app_monitor_refused_count">Refused ×%1$s</string>
+    <string name="app_monitor_at_least">At least %1$s</string>
+    <string name="app_monitor_behavior_total">Behavior total</string>
+    <string name="app_monitor_timed_curve">Trend uses records with known times</string>
+    <string name="app_monitor_clear_filter">Clear filter</string>
+    <string name="app_monitor_summary_only">Summary only</string>
+    <string name="app_monitor_recorded">Recorded %1$s</string>
+    <string name="app_monitor_some_times_unknown">Exact times are unavailable for some records.</string>
+    <string name="app_monitor_all_times_unknown">Exact times are unavailable.</string>
+    <string name="app_monitor_wakeups_unavailable">Wakeup records are temporarily unavailable.</string>
+    <string name="app_monitor_wakeups_scope">Since boot · Scheduled alarms</string>
+    <string name="app_monitor_download">Downloaded</string>
+    <string name="app_monitor_destinations">Connection destinations</string>
+    <string name="app_monitor_dns_only">Domain lookups only</string>
+    <string name="section_wakeups">Device wakeups</string>
+    <string name="wakeups_note">Android counts a wakeup when an alarm set by this app brings the device out of sleep.</string>
     <string name="shared_uid_note">%1$s components share this identity (UID %2$s): %3$s. Connections and traffic are known only by identity, so it can\'t be told which of them made them.</string>
     <plurals name="dest_conversations">
         <item quantity="one">%1$s connection</item>
@@ -477,11 +483,10 @@
     <string name="settings_advanced_summary">Task visibility and expert mode</string>
     <string name="settings_hide_from_recents">Hide task card</string>
     <string name="settings_hide_from_recents_desc">When enabled, Jiumi is hidden from recent apps.</string>
-    <string name="settings_manage_identity">App execution identity</string>
+    <string name="settings_manage_identity">App management identity</string>
     <string name="manage_identity_root">Root</string>
     <string name="manage_identity_shell">Shell</string>
-    <string name="settings_manage_root_desc">Disabling and enabling apps, and uninstalling and restoring preinstalled apps, run as root. This can change apps that Android restricts for the shell. The shell uninstalls and restores apps you installed.</string>
-    <string name="settings_manage_shell_desc">App management runs as the shell. Android may restrict changes to some system apps. With root or Shizuku started with root, Jiumi uses root to disable and enable apps and to uninstall and restore preinstalled apps.</string>
+    <string name="settings_manage_identity_desc">This affects which system apps you can disable or restore.</string>
     <string name="manage_action_disable">Disable</string>
     <string name="manage_action_enable">Enable</string>
     <string name="manage_action_unsuspend">Lift suspension</string>
@@ -737,7 +742,6 @@
     <string name="settings_domains_stopped">The VPN isn\'t running; another VPN may have replaced it. Turn this off and on again to restore it.</string>
     <string name="connected_to_many">Connected to %1$s and others, %2$s in all</string>
     <string name="key_destinations">Destinations</string>
-    <string name="domain_lookup_only">Looked up, no connection seen</string>
     <string name="filter_all">All</string>
     <string name="filter_background">Background</string>
     <string name="about_website">Website</string>
@@ -921,4 +925,6 @@
     <!-- The total, then the part in the background: one short line. -->
     <string name="notification_summary">%1$s total · %2$s bg</string>
     <string name="notification_started">Started at %1$s</string>
+
+    <string name="session_view_report">View session</string>
 </resources>

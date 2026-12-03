@@ -4,6 +4,12 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.8.1] - 2026-12-03
+
+- App details now have Timeline, Network, and Categories tabs. Tap a category to see its events.
+- Overlapping counts are consolidated, and denied attempts are shown separately. Clear the active filter while scrolling.
+- Open matching records directly from attention findings in app details. Past monitoring sessions open in their own report view.
+
 ## [0.8.0] - 2026-12-01
 
 - Added app sorting under **Settings → App management**. Choose name order or sort by install, disable, or uninstall time within each group. Entries without a recorded time appear last in their group.
