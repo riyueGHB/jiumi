@@ -1186,6 +1186,7 @@ class MonitorController(
             }
             val now = System.currentTimeMillis()
             store.sessions().filter { it.end == null }.forEach { store.endSession(it.id, now) }
+            showSessionChange(opened = false)
             showIndicator()
             local.update { it.copy(busy = null, problem = Problem.STOP_PARTIAL.takeIf { stopped.getOrThrow() }) }
             refresh()
@@ -1388,8 +1389,8 @@ class MonitorController(
     private fun openSessionIfNone() {
         if (store.sessions().any { it.end == null }) return
         store.startSession(System.currentTimeMillis())
-        local.update { it.copy(range = Range.SESSION, selected = null) }
         // Shown as running at once: the first sync imports the system's history and can take a while.
+        showSessionChange(opened = true)
         scope.launch(Dispatchers.IO) {
             syncLock.withLock { rebuild() }
             refresh()
@@ -1456,6 +1457,29 @@ class MonitorController(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Range, Long?>, Shown>) = size > KEPT_REPORTS
     }
 
+    /** Counts sessions opened and ended; a report begun before the latest change is not shown. */
+    @Volatile private var sessionChanges = 0
+
+    /**
+     * Shows a session just opened or ended at once, before its report: that is rebuilt under syncLock,
+     * which a sync or the rebuild of another range may hold for seconds, and until then the start or
+     * stop seemed to have done nothing.
+     */
+    private fun showSessionChange(opened: Boolean) {
+        val now = System.currentTimeMillis()
+        val latest = chosenSession(now, selected = null)
+        // Reports kept for switching ranges show the session as it was.
+        synchronized(lastBuilt) { sessionChanges++; lastBuilt.clear() }
+        local.update {
+            when {
+                opened -> it.copy(range = Range.SESSION, selected = null, session = latest, ledger = null, window = now to now,
+                    spans = emptyList(), live = null, liveApps = 0, activity = null, shownRange = Range.SESSION)
+                it.selected == null -> it.copy(session = latest)
+                else -> it
+            }
+        }
+    }
+
     private fun build(range: Range, session: SessionView?, now: Long): Built {
         val window = window(session, now, range)
         val report = builder.report(window.first, window.second, reuseGroups = true)
@@ -1468,6 +1492,7 @@ class MonitorController(
 
     private fun rebuild() {
         val now = System.currentTimeMillis()
+        val changes = sessionChanges
         // Records are kept for the longest range shown, rolling; older ones go once an hour.
         if (now - prunedAt >= PRUNE_EVERY_MS) {
             runCatching { store.prune(daysEndingToday(now, KEPT_DAYS)) }
@@ -1479,7 +1504,7 @@ class MonitorController(
         val selected = requested.selected
         val session = chosenSession(now, selected)
         val current = build(range, session, now)
-        synchronized(lastBuilt) { lastBuilt[range to selected] = Shown(current, session, now) }
+        synchronized(lastBuilt) { if (changes == sessionChanges) lastBuilt[range to selected] = Shown(current, session, now) }
         val window = current.window
         // The open session, for the running monitor's card: the same curve as the session range shows.
         val open = store.sessions().firstOrNull()?.takeIf { it.end == null }
@@ -1491,11 +1516,14 @@ class MonitorController(
             else -> synchronized(lastBuilt) { lastBuilt[Range.SESSION to null] }
                 ?.takeIf { now - it.at < LIVE_CARD_EVERY_MS && it.session?.session?.id == open.id }?.built
                 ?: SessionView(open, coverage(open, now), now, latest = true).let { view ->
-                    build(Range.SESSION, view, now).also { synchronized(lastBuilt) { lastBuilt[Range.SESSION to null] = Shown(it, view, now) } }
+                    build(Range.SESSION, view, now).also {
+                        synchronized(lastBuilt) { if (changes == sessionChanges) lastBuilt[Range.SESSION to null] = Shown(it, view, now) }
+                    }
                 }
         }
         local.update {
-            if (it.range != range || it.selected != selected) it else it.copy(ledger = current.report, session = session, window = window, spans = current.spans,
+            // A session opened or ended meanwhile: the rebuild that follows it shows the report.
+            if (it.range != range || it.selected != selected || changes != sessionChanges) it else it.copy(ledger = current.report, session = session, window = window, spans = current.spans,
                 live = live?.activity, liveApps = live?.report?.apps?.count { a -> a.accesses + a.calls > 0 } ?: 0,
                 activity = current.activity, shownRange = range)
         }
