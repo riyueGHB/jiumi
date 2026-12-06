@@ -4,6 +4,12 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.8.2] - 2026-12-07
+
+- Fixed an unresponsive Start monitoring button and problems restarting after monitoring stopped recording.
+- Monitoring records are kept for 30 days, and switching date ranges is smoother.
+- Totals count successful accesses only. Dashed lines show what Android recorded while monitoring was off.
+
 ## [0.8.1] - 2026-12-03
 
 - App details now have Timeline, Network, and Categories tabs. Tap a category to see its events.
