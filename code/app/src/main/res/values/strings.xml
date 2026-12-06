@@ -38,8 +38,8 @@
     <string name="unpair_text">Starting the monitor again will need a new pairing code. The record on this phone is kept.</string>
     <string name="state_persistent">Always running as part of the system</string>
     <string name="view_network">Network</string>
-    <string name="view_network_summary">App summaries</string>
-    <string name="view_network_details">Connection details</string>
+    <string name="view_network_summary">Summary</string>
+    <string name="view_network_details">Details</string>
     <string name="connected_to">Connected to %1$s</string>
     <string name="section_environment">Environment</string>
     <string name="section_monitoring">Monitoring</string>
@@ -449,7 +449,6 @@
     <string name="app_monitor_refused_count">Refused ×%1$s</string>
     <string name="app_monitor_at_least">At least %1$s</string>
     <string name="app_monitor_behavior_total">Behavior total</string>
-    <string name="app_monitor_timed_curve">Trend uses records with known times</string>
     <string name="app_monitor_clear_filter">Clear filter</string>
     <string name="app_monitor_summary_only">Summary only</string>
     <string name="app_monitor_recorded">Recorded %1$s</string>
@@ -922,6 +921,7 @@
     <string name="chart_not_monitored">Not monitored</string>
     <string name="attention_slot_none">Nothing raised</string>
     <string name="attention_slot_apps">%1$d apps</string>
+    <string name="attention_slot_more">%1$d more</string>
     <!-- The total, then the part in the background: one short line. -->
     <string name="notification_summary">%1$s total · %2$s bg</string>
     <string name="notification_started">Started at %1$s</string>

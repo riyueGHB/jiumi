@@ -55,7 +55,8 @@ internal data class AppCategory(val id: String, val total: Long, val background:
     }
 }
 
-internal data class AppBehaviorTotals(val total: Long, val background: Long, val refused: Long, val lowerBound: Boolean)
+/** What an app's categories add up to, for an app whose every count lacks a time to plot. */
+internal data class AppBehaviorTotals(val total: Long, val lowerBound: Boolean)
 
 internal fun AppDetail.monitorCategories(): List<AppCategory> {
     val observed = summaries.associateBy { it.category }

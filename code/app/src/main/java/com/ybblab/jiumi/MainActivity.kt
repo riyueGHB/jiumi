@@ -29,6 +29,7 @@ import com.ybblab.jiumi.ui.LogDetailScreen
 import com.ybblab.jiumi.ui.OpenedLogs
 import com.ybblab.jiumi.MonitorController.Range
 import com.ybblab.jiumi.ui.AppDetailScreen
+import com.ybblab.jiumi.ui.AppDetailSnapshot
 import com.ybblab.jiumi.ui.AppLabels
 import com.ybblab.jiumi.ui.AccessKind
 import com.ybblab.jiumi.ui.AttentionScreen
@@ -120,6 +121,7 @@ class MainActivity : AppCompatActivity() {
                 val homeTimeline = remember { TimelineSnapshot<LogEntry>() }
                 var historyReturnRange by rememberSaveable { mutableStateOf<Range?>(null) }
                 val groupTimelines = remember { mutableMapOf<String, TimelineSnapshot<LogEntry>>() }
+                val appPages = remember { mutableMapOf<String, AppDetailSnapshot>() }
                 val push = { route: String -> stack = stack + route }
                 // A page's state is keyed by its depth too: the same page can be open twice in the stack.
                 fun pageKey(depth: Int) = "$depth|${stack.getOrNull(depth - 1) ?: "home"}"
@@ -127,6 +129,7 @@ class MainActivity : AppCompatActivity() {
                     val key = pageKey(depth)
                     pages.removeState(key)
                     groupTimelines.remove(key)
+                    appPages.remove(key)
                 }
                 fun leaveHistory() {
                     historyReturnRange?.let { controller.setRange(it) }
@@ -229,7 +232,8 @@ class MainActivity : AppCompatActivity() {
                     top.startsWith("app:") -> {
                         val (uid, pkg) = top.removePrefix("app:").split('|', limit = 2)
                         val key = AppKey(uid.toInt(), pkg.ifEmpty { null })
-                        AppDetailScreen(controller, labels, key, onBack = pop, onOpenLog = openLog,
+                        AppDetailScreen(controller, labels, key, appPages.getOrPut(pageKey(stack.size)) { AppDetailSnapshot() },
+                            onBack = pop, onOpenLog = openLog,
                             onOpenAppManagement = { push("settings:${SettingsSection.MANAGEMENT.name}") },
                             onOpenAccess = { kind -> openAccess(key, kind) })
                     }

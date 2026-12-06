@@ -38,8 +38,8 @@
     <string name="unpair_text">之后再启动监测服务需要重新输入配对码。本机已有的记录会保留。</string>
     <string name="state_persistent">系统常驻运行</string>
     <string name="view_network">联网</string>
-    <string name="view_network_summary">应用汇总</string>
-    <string name="view_network_details">连接明细</string>
+    <string name="view_network_summary">汇总</string>
+    <string name="view_network_details">明细</string>
     <string name="connected_to">连接 %1$s</string>
     <string name="section_environment">环境</string>
     <string name="section_monitoring">监测</string>
@@ -444,7 +444,6 @@
     <string name="app_monitor_refused_count">拒绝 %1$s 次</string>
     <string name="app_monitor_at_least">至少 %1$s</string>
     <string name="app_monitor_behavior_total">行为总计</string>
-    <string name="app_monitor_timed_curve">曲线按已知时间绘制</string>
     <string name="app_monitor_clear_filter">清除筛选</string>
     <string name="app_monitor_summary_only">仅有汇总</string>
     <string name="app_monitor_recorded">记录到 %1$s</string>
@@ -913,6 +912,7 @@
     <string name="chart_not_monitored">未监测</string>
     <string name="attention_slot_none">没有需要关注的行为</string>
     <string name="attention_slot_apps">%1$d 个应用</string>
+    <string name="attention_slot_more">另有 %1$d 项</string>
     <string name="notification_summary">访问 %1$s 次 · 后台 %2$s 次</string>
     <string name="notification_started">开始于 %1$s</string>
 

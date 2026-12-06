@@ -285,8 +285,10 @@ internal fun ActivityCard(
                 selected?.let { slotLabel(activity, it) }
                     ?: stringResource(if (appTotals == null) R.string.chart_total else R.string.app_monitor_behavior_total),
                 when {
-                    selected == null -> {
-                        val count = formatCount(appTotals?.total ?: activity.total.toLong())
+                    // The total is what the curve and the figures below add up; only an app whose every
+                    // count lacks a time falls back to the system's, said so under it.
+                    selected == null -> if (showCurve) formatCount(activity.total.toLong()) else {
+                        val count = formatCount(appTotals?.total ?: 0L)
                         if (appTotals?.lowerBound == true) stringResource(R.string.app_monitor_at_least, count) else count
                     }
                     pickedValue == null -> null
@@ -305,15 +307,11 @@ internal fun ActivityCard(
                 textAlign = TextAlign.End, modifier = Modifier.weight(1f)
             )
         }
-        if (appTotals != null) {
-            val note = stringResource(if (showCurve) R.string.app_monitor_timed_curve else R.string.app_monitor_all_times_unknown)
-            val refused = appTotals.refused.takeIf { it > 0 }?.let {
-                stringResource(R.string.app_monitor_refused_count, formatCount(it))
-            }
-            Text(listOfNotNull(note, refused).joinToString(" · "), style = chartLabel, color = Ink.secondary,
+        if (!showCurve) {
+            Text(stringResource(R.string.app_monitor_all_times_unknown), style = chartLabel, color = Ink.secondary,
                 modifier = Modifier.padding(top = 4.dp))
+            return@Column
         }
-        if (!showCurve) return@Column
         Spacer(Modifier.height(12.dp))
         // While the range is still growing, its last slot is not over yet: drawn, it would always dip.
         // The line ends at the last whole slot; the totals above and below still count it.
@@ -343,7 +341,7 @@ internal fun ActivityCard(
         Spacer(Modifier.height(14.dp))
         // The figures sit apart from the chart, each on a quiet tile of the same size, centred.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            figures(activity, appTotals?.background).forEach { (name, value, unit) ->
+            figures(activity).forEach { (name, value, unit) ->
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Ink.fill).padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -448,7 +446,7 @@ private fun whenLabel(activity: Activity, range: Range, i: Int): String = when {
  * and how many were made while the app was not in front of the user, which the rest of the page does not show.
  */
 @Composable
-private fun figures(activity: Activity, background: Long?): List<Triple<String, String, String>> {
+private fun figures(activity: Activity): List<Triple<String, String, String>> {
     val known = activity.values.filterNotNull()
     if (known.isEmpty()) return emptyList()
     val step = activity.buckets.stepMs
@@ -462,7 +460,7 @@ private fun figures(activity: Activity, background: Long?): List<Triple<String, 
     return listOf(
         Triple(stringResource(R.string.chart_avg), formatCount((known.sum().toDouble() / known.size).roundToInt().toLong()), unit),
         Triple(stringResource(R.string.chart_peak), formatCount(known.max().toLong()), stringResource(R.string.chart_unit_times)),
-        Triple(stringResource(R.string.chart_background), formatCount(background ?: activity.backgroundTotal.toLong()), stringResource(R.string.chart_unit_times))
+        Triple(stringResource(R.string.chart_background), formatCount(activity.backgroundTotal.toLong()), stringResource(R.string.chart_unit_times))
     )
 }
 
@@ -571,6 +569,9 @@ private fun attentionNote(hits: Hits): String {
     if (hits.total == 0) return stringResource(R.string.attention_slot_none)
     val top = hits.byItem.maxBy { it.value }
     val more = hits.byItem.size - 1
-    return attentionName(top.key) + " " + formatCount(top.value.toLong()) + stringResource(R.string.chart_unit_times) +
-        (if (more > 0) " +$more" else "") + " · " + stringResource(R.string.attention_slot_apps, hits.apps.size)
+    return listOfNotNull(
+        attentionName(top.key) + " " + formatCount(top.value.toLong()) + stringResource(R.string.chart_unit_times),
+        if (more > 0) stringResource(R.string.attention_slot_more, more) else null,
+        stringResource(R.string.attention_slot_apps, hits.apps.size)
+    ).joinToString(" · ")
 }

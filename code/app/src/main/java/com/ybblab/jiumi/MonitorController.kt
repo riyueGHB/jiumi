@@ -1513,7 +1513,10 @@ class MonitorController(
 
     fun setRange(range: Range, sessionId: Long? = null) {
         val previous = local.getAndUpdate { it.copy(range = range, selected = sessionId) }
-        if (previous.range != range || previous.selected != sessionId) refresh()
+        if (previous.range == range && previous.selected == sessionId) return
+        // Only the report is rebuilt: the live refresh keeps pulling from the monitor, and waiting for
+        // a full sync here made every switch lag.
+        scope.launch(Dispatchers.IO) { syncLock.withLock { rebuild() } }
     }
 
     suspend fun detail(key: AppKey): AppDetail = withContext(Dispatchers.IO) {

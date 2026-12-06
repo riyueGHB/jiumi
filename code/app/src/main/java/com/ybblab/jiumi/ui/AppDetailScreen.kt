@@ -85,6 +85,16 @@ import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** What an app's page last showed, kept while a record opened from it is on screen. */
+internal class AppDetailSnapshot {
+    var detail: Pair<List<Any?>, AppDetail>? = null
+    var managed: Pair<List<Any?>, MonitorController.Managed?>? = null
+    var wakeups: Pair<List<Any?>, com.ybblab.jiumi.data.Wakeups?>? = null
+    var activity: Pair<List<Any?>, Activity>? = null
+    var attention: Pair<List<Any?>, TimelineSource<TimelineItem>>? = null
+    val timeline = TimelineSnapshot<TimelineItem>()
+}
+
 private enum class AppMonitorView(val label: Int) {
     TIMELINE(R.string.section_timeline),
     NETWORK(R.string.view_network),
@@ -93,31 +103,47 @@ private enum class AppMonitorView(val label: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppDetailScreen(
+internal fun AppDetailScreen(
     controller: MonitorController,
     labels: AppLabels,
     key: AppKey,
+    snapshot: AppDetailSnapshot,
     onBack: () -> Unit,
     onOpenLog: (LogEntry) -> Unit,
     onOpenAppManagement: () -> Unit,
     onOpenAccess: (AccessKind) -> Unit
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
-    // Reload when the range changes or a sync rebuilt the report.
-    val detail by produceState<AppDetail?>(null, key, state.range, state.ledger) {
-        value = controller.detail(key)
+    // Back from a record, the page draws what it showed at once and refreshes only what changed since.
+    val detailInputs = listOf(key, state.range, state.ledger)
+    val detail by produceState(snapshot.detail?.takeIf { it.first[0] == key && it.first[1] == state.range }?.second,
+        key, state.range, state.ledger) {
+        if (snapshot.detail?.first == detailInputs) return@produceState
+        val next = controller.detail(key)
+        snapshot.detail = detailInputs to next
+        value = next
     }
-    var managedLoaded by remember(key) { mutableStateOf(false) }
+    var managedLoaded by remember(key) { mutableStateOf(snapshot.managed != null) }
     var manageRevision by remember(key.pkg) { mutableStateOf(0) }
-    val managed by produceState<MonitorController.Managed?>(null, key.pkg, state.ledger, manageRevision,
+    val managedInputs = listOf(key.pkg, state.ledger, manageRevision, state.allowRemovePreinstalled)
+    val managed by produceState(snapshot.managed?.second, key.pkg, state.ledger, manageRevision,
         state.allowRemovePreinstalled) {
-        value = key.pkg?.let { controller.managed(it) }
+        if (snapshot.managed?.first != managedInputs) {
+            val next = key.pkg?.let { controller.managed(it) }
+            snapshot.managed = managedInputs to next
+            value = next
+        }
         managedLoaded = true
     }
     // Read from the system while the monitor runs; nothing to show without it.
-    var wakeupsLoaded by remember(key) { mutableStateOf(false) }
-    val wakeups by produceState<com.ybblab.jiumi.data.Wakeups?>(null, key.pkg, state.running) {
-        value = key.pkg?.takeIf { state.running }?.let { controller.wakeups(it) }
+    var wakeupsLoaded by remember(key) { mutableStateOf(snapshot.wakeups != null) }
+    val wakeups by produceState(snapshot.wakeups?.second, key.pkg, state.running) {
+        val inputs = listOf(key.pkg, state.running)
+        if (snapshot.wakeups?.first != inputs) {
+            val next = key.pkg?.takeIf { state.running }?.let { controller.wakeups(it) }
+            snapshot.wakeups = inputs to next
+            value = next
+        }
         wakeupsLoaded = true
     }
     val name = managed?.backup?.takeIf { managed?.facts == null }?.label
@@ -142,34 +168,42 @@ fun AppDetailScreen(
     val totals = remember(categories) {
         val counts = categories.filterNot { SystemCount.isVendor(it.id) }
         counts.takeIf { it.isNotEmpty() }?.let {
-            AppBehaviorTotals(it.sumOf(AppCategory::total), it.sumOf(AppCategory::background),
-                it.sumOf(AppCategory::refused), it.any(AppCategory::hasUntimedUses))
+            AppBehaviorTotals(it.sumOf(AppCategory::total), it.any(AppCategory::hasUntimedUses))
         }
     }
-    val activity by produceState<Activity?>(null, ledger, detail, state.spans, state.window, key) {
-        value = detail?.let { current ->
+    val activityInputs = listOf(ledger, detail, state.spans, state.window, key)
+    val activity by produceState(snapshot.activity?.second?.takeIf { snapshot.activity?.first?.get(4) == key },
+        ledger, detail, state.spans, state.window, key) {
+        if (snapshot.activity?.first == activityInputs) return@produceState
+        val next = detail?.let { current ->
             withContext(Dispatchers.Default) {
                 Activity.of(current.items.map { LogEntry(key, it) }, ledger?.attention.orEmpty(), listOfNotNull(app),
-                    state.window.first, state.window.second, state.spans, routineKinds = ledger?.routineKinds.orEmpty(),
-                    includeRefused = false)
+                    state.window.first, state.window.second, state.spans, ledger?.systemSlots.orEmpty().filter { it.key == key },
+                    routineKinds = ledger?.routineKinds.orEmpty(), includeRefused = false)
             }
         }
+        if (next != null) snapshot.activity = activityInputs to next
+        value = next
     }
     val live = state.running && (state.shownRange != Range.SESSION || state.sessionOpen)
     var picked by remember(key, state.shownRange, state.window.first, activity?.buckets?.stepMs) { mutableStateOf<Int?>(null) }
 
     val attentionSource = composeKey(key, attentionFocus, state.shownRange) {
-        produceState<TimelineSource<TimelineItem>?>(null, ledger) {
-            value = if (attentionFocus != null && ledger != null) withContext(Dispatchers.Default) {
+        val inputs = listOf(key, attentionFocus, state.shownRange, ledger)
+        produceState(snapshot.attention?.takeIf { it.first.take(3) == inputs.take(3) }?.second, ledger) {
+            if (snapshot.attention?.first == inputs) return@produceState
+            val next = if (attentionFocus != null && ledger != null) withContext(Dispatchers.Default) {
                 ledger.appAttentionTimeline(key, app, attentionFocus)
             } else null
+            snapshot.attention = next?.let { inputs to it }
+            value = next
         }
     }.value
     val timelineQuery = listOf(state.shownRange, category, timelineFilter, attentionFocus)
     val toggled = rememberToggledDays(key, timelineQuery)
     val source = if (attentionFocus != null) attentionSource else detail?.timelineSource
     val timeline = source?.takeIf { view == AppMonitorView.TIMELINE && !showingWakeups }?.let { current ->
-        rememberTimeline(controller, current, timelineQuery, list) {
+        rememberTimeline(controller, current, timelineQuery, list, snapshot.timeline) {
             (category == null || categoryOf(it) == category) && timelineFilter.matches(it)
         }
     }
@@ -203,8 +237,8 @@ fun AppDetailScreen(
         view = next
     }
 
-    fun clearFilter(index: Int = tabsIndex) {
-        holdScrollForSwitch(index, 0)
+    fun clearFilter(index: Int = tabsIndex, offset: Int = 0) {
+        holdScrollForSwitch(index, offset)
         category = null
         categoryScrollIndex = -1
         attentionFilter = null
@@ -383,7 +417,17 @@ fun AppDetailScreen(
                                 overflow = TextOverflow.Ellipsis)
                             if (background != null) Text(background, style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(onClick = { clearFilter() }) {
+                        // Clearing undoes the step that set the filter: back to the category or the
+                        // finding it was opened from, where the user left off; a chip alone keeps the place.
+                        TextButton(onClick = {
+                            when {
+                                inCategoryTimeline -> selectView(AppMonitorView.CATEGORIES)
+                                attentionFocus != null -> clearFilter(attentionIndex)
+                                list.firstVisibleItemIndex < tabsIndex ->
+                                    clearFilter(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+                                else -> clearFilter()
+                            }
+                        }) {
                             Text(stringResource(R.string.app_monitor_clear_filter))
                         }
                     }
