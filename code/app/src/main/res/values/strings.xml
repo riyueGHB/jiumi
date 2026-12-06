@@ -457,13 +457,9 @@
     <string name="app_monitor_recorded">Recorded %1$s</string>
     <string name="app_monitor_some_times_unknown">Exact times are unavailable for some records.</string>
     <string name="app_monitor_all_times_unknown">Exact times are unavailable.</string>
-    <string name="app_monitor_wakeups_unavailable">Wakeup records are temporarily unavailable.</string>
-    <string name="app_monitor_wakeups_scope">Since boot · Scheduled alarms</string>
     <string name="app_monitor_download">Downloaded</string>
     <string name="app_monitor_destinations">Connection destinations</string>
     <string name="app_monitor_dns_only">Domain lookups only</string>
-    <string name="section_wakeups">Device wakeups</string>
-    <string name="wakeups_note">Android counts a wakeup when an alarm set by this app brings the device out of sleep.</string>
     <string name="shared_uid_note">%1$s components share this identity (UID %2$s): %3$s. Connections and traffic are known only by identity, so it can\'t be told which of them made them.</string>
     <plurals name="dest_conversations">
         <item quantity="one">%1$s connection</item>

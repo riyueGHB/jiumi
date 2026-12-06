@@ -89,7 +89,6 @@ import kotlinx.coroutines.withContext
 internal class AppDetailSnapshot {
     var detail: Pair<List<Any?>, AppDetail>? = null
     var managed: Pair<List<Any?>, MonitorController.Managed?>? = null
-    var wakeups: Pair<List<Any?>, com.ybblab.jiumi.data.Wakeups?>? = null
     var activity: Pair<List<Any?>, Activity>? = null
     var attention: Pair<List<Any?>, TimelineSource<TimelineItem>>? = null
     val timeline = TimelineSnapshot<TimelineItem>()
@@ -135,17 +134,6 @@ internal fun AppDetailScreen(
         }
         managedLoaded = true
     }
-    // Read from the system while the monitor runs; nothing to show without it.
-    var wakeupsLoaded by remember(key) { mutableStateOf(snapshot.wakeups != null) }
-    val wakeups by produceState(snapshot.wakeups?.second, key.pkg, state.running) {
-        val inputs = listOf(key.pkg, state.running)
-        if (snapshot.wakeups?.first != inputs) {
-            val next = key.pkg?.takeIf { state.running }?.let { controller.wakeups(it) }
-            snapshot.wakeups = inputs to next
-            value = next
-        }
-        wakeupsLoaded = true
-    }
     val name = managed?.backup?.takeIf { managed?.facts == null }?.label
         ?: key.pkg?.takeIf { key.uid < 0 } ?: labels.label(key)
     val routine = detail?.routine ?: false
@@ -158,7 +146,6 @@ internal fun AppDetailScreen(
     var categoryScrollOffset by rememberSaveable(key) { mutableIntStateOf(0) }
     val categories = remember(detail) { detail?.monitorCategories().orEmpty() }
     val selectedCategory = categories.firstOrNull { it.id == category }
-    val showingWakeups = category == DEVICE_WAKEUPS
     var restoringScroll by remember { mutableStateOf(list.firstVisibleItemIndex > 0) }
     val ledger = state.ledger
     val app = remember(ledger, key) { ledger?.apps?.firstOrNull { it.key == key } }
@@ -179,7 +166,7 @@ internal fun AppDetailScreen(
             withContext(Dispatchers.Default) {
                 Activity.of(current.items.map { LogEntry(key, it) }, ledger?.attention.orEmpty(), listOfNotNull(app),
                     state.window.first, state.window.second, state.spans, ledger?.systemSlots.orEmpty().filter { it.key == key },
-                    routineKinds = ledger?.routineKinds.orEmpty(), includeRefused = false)
+                    routineKinds = ledger?.routineKinds.orEmpty())
             }
         }
         if (next != null) snapshot.activity = activityInputs to next
@@ -202,7 +189,7 @@ internal fun AppDetailScreen(
     val timelineQuery = listOf(state.shownRange, category, timelineFilter, attentionFocus)
     val toggled = rememberToggledDays(key, timelineQuery)
     val source = if (attentionFocus != null) attentionSource else detail?.timelineSource
-    val timeline = source?.takeIf { view == AppMonitorView.TIMELINE && !showingWakeups }?.let { current ->
+    val timeline = source?.takeIf { view == AppMonitorView.TIMELINE }?.let { current ->
         rememberTimeline(controller, current, timelineQuery, list, snapshot.timeline) {
             (category == null || categoryOf(it) == category) && timelineFilter.matches(it)
         }
@@ -252,7 +239,7 @@ internal fun AppDetailScreen(
 
     LaunchedEffect(view, timeline, timelineQuery, pendingScroll) {
         val (index, offset) = pendingScroll ?: return@LaunchedEffect
-        if (view == AppMonitorView.TIMELINE && !showingWakeups && timeline == null) return@LaunchedEffect
+        if (view == AppMonitorView.TIMELINE && timeline == null) return@LaunchedEffect
         withFrameNanos {}
         list.scrollToItem(index, offset)
         withFrameNanos {}
@@ -265,8 +252,7 @@ internal fun AppDetailScreen(
 
     // Avoid clamping a restored offset before its rows return.
     if (restoringScroll && (detail == null || !managedLoaded ||
-            (view == AppMonitorView.TIMELINE && !showingWakeups && timeline == null) ||
-            (view == AppMonitorView.CATEGORIES && !wakeupsLoaded))) return
+            (view == AppMonitorView.TIMELINE && timeline == null))) return
 
     SideEffect { restoringScroll = false }
     Box(Modifier.fillMaxSize()) {
@@ -391,7 +377,7 @@ internal fun AppDetailScreen(
         when (view) {
             AppMonitorView.TIMELINE -> {
                 val summaryOnly = selectedCategory?.hasTimedRecords == false
-                if (!showingWakeups && !summaryOnly && attentionFocus == null) item(key = "app-timeline-filter") {
+                if (!summaryOnly && attentionFocus == null) item(key = "app-timeline-filter") {
                     FilterChips(TimelineFilter.entries.map { stringResource(it.label) }, timelineFilter.ordinal,
                         Modifier.padding(top = 4.dp)) {
                         val next = TimelineFilter.entries[it]
@@ -404,7 +390,6 @@ internal fun AppDetailScreen(
                 if (filterActive) stickyHeader(key = "app-active-filter") {
                     val title = when {
                         attentionFocus != null -> attentionName(attentionFocus)
-                        showingWakeups -> stringResource(R.string.section_wakeups)
                         category != null -> selectedCategory?.title() ?: categoryName(category.orEmpty())
                         else -> stringResource(timelineFilter.label)
                     }
@@ -432,7 +417,6 @@ internal fun AppDetailScreen(
                         }
                     }
                 }
-                if (showingWakeups) wakeupTimeline(wakeups)
                 if (selectedCategory?.includesUntimedCounts == true && timelineFilter == TimelineFilter.ALL) {
                     item(key = "app-category-summary") {
                         Column(Modifier.padding(top = 8.dp)) {
@@ -469,7 +453,7 @@ internal fun AppDetailScreen(
             }
             AppMonitorView.CATEGORIES -> detail?.let {
                 item(key = "app-categories") {
-                    AppCategories(it, categories, wakeups?.takeIf { it.total > 0 },
+                    AppCategories(it, categories,
                         onOpenTimeline = { id ->
                             categoryScrollIndex = list.firstVisibleItemIndex
                             categoryScrollOffset = list.firstVisibleItemScrollOffset

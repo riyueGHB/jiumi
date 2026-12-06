@@ -452,13 +452,9 @@
     <string name="app_monitor_recorded">记录到 %1$s</string>
     <string name="app_monitor_some_times_unknown">部分记录的具体时间未知。</string>
     <string name="app_monitor_all_times_unknown">具体时间未知。</string>
-    <string name="app_monitor_wakeups_unavailable">唤醒记录暂不可用。</string>
-    <string name="app_monitor_wakeups_scope">本次开机以来 · 定时触发</string>
     <string name="app_monitor_download">下载</string>
     <string name="app_monitor_destinations">连接去向</string>
     <string name="app_monitor_dns_only">仅观测到域名查询</string>
-    <string name="section_wakeups">唤醒设备</string>
-    <string name="wakeups_note">应用设定的闹钟使设备从休眠中恢复运行时，Android 记一次。</string>
     <string name="shared_uid_note">这个身份（UID %2$s）由 %1$s 个组件共用：%3$s。网络连接和流量只能对应到身份，分不出是其中哪一个发起的。</string>
     <plurals name="dest_conversations">
         <item quantity="other">%1$s 次连接</item>
