@@ -6,6 +6,7 @@ package com.ybblab.jiumi.data
 data class AppKey(val uid: Int, val pkg: String?)
 
 /**
+ * Counts what went through: a refused attempt gave the app nothing and is counted on the app's own page.
  * [byApp]: event count per app, largest first. [background] counts events while the app was in the
  * background or the screen was off; [last] is the latest event end.
  */
@@ -27,6 +28,7 @@ data class Attention(val id: String, val apps: List<AppKey>)
 
 data class AppSummary(
     val key: AppKey,
+    /** Accesses that went through; refused ones are [denied]. */
     val accesses: Int,
     val calls: Int,
     val categories: List<String>,
@@ -74,7 +76,7 @@ data class Peak(val category: String, val count: Int, val from: Long, val to: Lo
 
 /**
  * One of the system's own time slots, [from] to [to]: how often [key] used [category] in it by the
- * system's long-term count ([count], refusals of what it asked for included), [background] of it
+ * system's long-term count ([count], refusals left out), [background] of it
  * while not in front. The system keeps these for weeks, also before monitoring began, but only per slot.
  */
 data class SystemSlot(val from: Long, val to: Long, val key: AppKey, val category: String, val count: Long, val background: Long)
@@ -227,14 +229,14 @@ private fun summarizeNetwork(nets: List<TimelineItem.NetItem>): TimelineItem.Net
 }
 
 /**
- * Builds report views from the store. [ownerOf] maps a calling process to its package; [excludedUid]
+ * Builds report views from the store. [resolveOwner] maps a calling process to its package; [excludedUid]
  * is this app, which is not part of its own record.
  */
 class ReportBuilder(
     private val store: JiumiStore,
     private val rules: AccessRules,
     private val excludedUid: Int,
-    private val ownerOf: (uid: Int, process: String?) -> String?,
+    private val resolveOwner: (uid: Int, process: String?) -> String?,
     private val traffic: (from: Long, to: Long) -> Map<Int, NetworkUsage.Traffic> = { _, _ -> emptyMap() },
     private val kindOf: (AppKey) -> AppKind = { AppKind.THIRD_PARTY },
     private val attentionRules: AttentionRules? = null,
@@ -245,6 +247,14 @@ class ReportBuilder(
     /** Whether [pkg] is bound by the system as one of its location providers. */
     private val locationProviderOf: (pkg: String?) -> Boolean = { false }
 ) {
+    private class Owner(val pkg: String?)
+    // A month of records asks for the owners of the same few hundred callers hundreds of thousands of
+    // times; each report and detail starts afresh, so an app installed meanwhile is still seen.
+    private val owners = java.util.concurrent.ConcurrentHashMap<Pair<Int, String?>, Owner>()
+
+    private fun ownerOf(uid: Int, process: String?): String? =
+        owners.getOrPut(uid to process) { Owner(resolveOwner(uid, process)) }.pkg
+
     private data class GroupedRecords(val inputs: List<TimelineItem>, val records: List<TimelineItem>)
     private val groupedByWindow = LinkedHashMap<Long, Map<AppKey, GroupedRecords>>()
 
@@ -266,6 +276,7 @@ class ReportBuilder(
     fun report(from: Long, to: Long, reuseGroups: Boolean = false): Report {
         // Interactive ranges may overlap. Two snapshots cover the selected range and the running session.
         // Exports and notification-only reports do not need to retain their raw grouping inputs.
+        owners.clear()
         val previous = if (reuseGroups) synchronized(groupedByWindow) { groupedByWindow[from] }.orEmpty() else emptyMap()
         val next = if (reuseGroups) HashMap<AppKey, GroupedRecords>() else null
         val data = classify(store.accesses(from, to, activeOnlyOps = rules.activeOnlyOps), store.calls(from, to))
@@ -281,7 +292,7 @@ class ReportBuilder(
                 isUnattended(c.first.state, c.first.screen))
         }
         val eventsByKey = events.groupBy { it.key }
-        val categories = events.groupBy { it.category }.map { (id, list) ->
+        val categories = events.filter { !it.denied }.groupBy { it.category }.map { (id, list) ->
             val byApp = list.groupBy({ it.key }, { it.count }).map { (k, v) -> k to v.sum() }.sortedByDescending { it.second }
             CategorySummary(id, list.sumOf { it.count }, byApp, list.filter { it.unattended }.sumOf { it.count }, list.maxOf { it.end })
         }.associateBy { it.id }
@@ -320,7 +331,7 @@ class ReportBuilder(
                 .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
             AppSummary(
                 key = key,
-                accesses = accesses.sumOf { it.first.count },
+                accesses = accesses.filter { !it.first.denied }.sumOf { it.first.count },
                 calls = calls.sumOf { it.first.count },
                 categories = categoryWeights.entries.sortedByDescending { it.value }.map { it.key },
                 last = maxOf(accesses.maxOfOrNull { maxOf(it.first.t, it.first.end) } ?: 0L,
@@ -360,7 +371,7 @@ class ReportBuilder(
             rows.mapNotNull { r ->
                 val category = rules.categoryOf(r.op) ?: return@mapNotNull null
                 if (!countsAsSystemUse(r.op)) return@mapNotNull null
-                SystemSlot(r.from, r.to, key, category, r.fg + r.bg + rejected(r), r.bg).takeIf { it.count > 0 }
+                SystemSlot(r.from, r.to, key, category, r.fg + r.bg, r.bg).takeIf { it.count > 0 }
             }
         }
         return Report(from, groups, apps, attention(apps), timeline, categoryGroups(), rules.groups.associate { it.id to it.icon },
@@ -368,6 +379,7 @@ class ReportBuilder(
     }
 
     fun detail(key: AppKey, from: Long, to: Long): AppDetail {
+        owners.clear()
         val data = classify(store.accesses(from, to, key.uid, rules.activeOnlyOps), store.calls(from, to, key.uid))
         val ownsUidTraffic = key.uid != excludedUid && ownerOf(key.uid, null) == key.pkg
         val contacts = if (ownsUidTraffic) store.connections(from, to, key.uid).filterNot(::isLookupTraffic).map(::persistent) else emptyList()

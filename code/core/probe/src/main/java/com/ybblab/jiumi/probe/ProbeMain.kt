@@ -78,14 +78,16 @@ object ProbeMain {
             }
             service.restoreConfiguration()
             val eventLog = EventLogWatcher(spool, packageName, register = { children += it }, unregister = { children -= it }) {
-                handler.post { if (!service.isAttached) offer.offerUntilAttached() }
+                handler.post { if (service.isRecording && !service.isAttached) offer.offerUntilAttached() }
             }.also { it.start() }
             service.finishEventLog = eventLog::finishRecording
             // The app coming into use is when it needs the monitor; offer then rather than wait for a round.
             states.onChange = { uid, state ->
-                if (uid == identity.uid && state in appInUse) handler.post { if (!service.isAttached) offer.offerUntilAttached() }
+                if (uid == identity.uid && state in appInUse) handler.post { if (service.isRecording && !service.isAttached) offer.offerUntilAttached() }
             }
             watchReoffer(dataDirectory, handler) {
+                // A start while this one has stopped recording is for a new monitor: leave it the lock.
+                if (!service.isRecording) exit(0, "stopped; a new start takes over")
                 if (!service.isAttached) {
                     log("asked to offer again")
                     offer.offerUntilAttached()
@@ -108,7 +110,7 @@ object ProbeMain {
                     handler.postDelayed(this, PACKAGE_CHECK_INTERVAL_MS)
                 }
             }, PACKAGE_CHECK_INTERVAL_MS)
-            log("monitor started pid=${Process.myPid()}")
+            log("monitor started pid=${Process.myPid()} context=${selinuxContext()}")
             Looper.loop()
         } catch (error: Throwable) {
             log("monitor failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -163,6 +165,10 @@ object ProbeMain {
             }
         }
     }
+
+    /** This process's SELinux context; the shell's is u:r:shell:s0, a root manager's is its own. */
+    internal fun selinuxContext(): String =
+        runCatching { File("/proc/self/attr/current").readText().trim('\u0000', ' ', '\n') }.getOrDefault("unknown")
 
     internal fun log(message: String) {
         println("${System.currentTimeMillis() / 1000} $message")

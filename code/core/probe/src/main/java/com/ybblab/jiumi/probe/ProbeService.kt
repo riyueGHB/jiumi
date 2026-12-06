@@ -209,6 +209,27 @@ internal class ProbeService(
             .toString()
     }
 
+    override fun diagnostics(): String {
+        enforceOwner()
+        val log = File(dataDirectory, "probe.log")
+        val text = runCatching {
+            java.io.RandomAccessFile(log, "r").use { file ->
+                val start = (file.length() - DIAGNOSTIC_LOG_BYTES).coerceAtLeast(0L)
+                file.seek(start)
+                ByteArray((file.length() - start).toInt()).also(file::readFully).toString(Charsets.UTF_8)
+                    // A cut line at the start is dropped.
+                    .let { if (start > 0) it.substringAfter('\n') else it }
+            }
+        }.getOrElse { "unreadable: ${it.javaClass.simpleName}" }
+        return JSONObject()
+            .put("uid", Process.myUid())
+            .put("pid", Process.myPid())
+            .put("context", ProbeMain.selinuxContext())
+            .put("uptimeMs", SystemClock.elapsedRealtime() - startedAt)
+            .put("log", text)
+            .toString()
+    }
+
     private var stopPartial: Boolean? = null
     @Volatile private var stopping = false
     val isRecording get() = !stopping
@@ -228,6 +249,9 @@ internal class ProbeService(
         spool.append(JSONObject().put("kind", "monitor").put("state", "stop").put("reason", reason)
             .put("t", System.currentTimeMillis()))
         stopPartial = partial
+        // The app follows with shutdown once it has read the rest. A monitor left stopped would look
+        // running to the app while recording nothing, so it goes on its own when none follows.
+        mainHandler.postDelayed({ ProbeMain.exit(0, "stopped and no shutdown followed") }, STOPPED_EXIT_MS)
         return partial
     }
 
@@ -371,15 +395,6 @@ internal class ProbeService(
         if (result.exitCode == 0) PackageDump.processRunning(result.output, user) else null
     }.getOrNull()
 
-    override fun alarmWakeups(packageName: String): String {
-        enforceOwner()
-        require(PACKAGE_NAME.matches(packageName)) { "not a package name" }
-        val user = Binder.getCallingUid() / PER_USER_RANGE
-        val dump = Shell.run(listOf("dumpsys", "alarm"), timeoutMs = 30_000).output
-        return (AlarmWakeups.parse(dump, packageName, user) ?: JSONObject())
-            .put("sinceBootMs", SystemClock.elapsedRealtime()).toString()
-    }
-
     override fun locationProviders(): String {
         enforceOwner()
         val dump = Shell.run(listOf("dumpsys", "location"), timeoutMs = 30_000).output
@@ -481,6 +496,9 @@ internal class ProbeService(
         const val FIRST_MAKER_OP = 1_000
         const val PER_USER_RANGE = 100_000
         const val MAX_OUTPUT = 2_000
+        const val DIAGNOSTIC_LOG_BYTES = 48 * 1024L
+        /** Well past the app's own wait for a stop (30 s) between finishRecording and shutdown. */
+        const val STOPPED_EXIT_MS = 60_000L
         val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
     }
 }

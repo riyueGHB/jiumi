@@ -36,7 +36,6 @@ import com.ybblab.jiumi.data.Segments
 import com.ybblab.jiumi.data.TimelineSource
 import com.ybblab.jiumi.data.Destination
 import com.ybblab.jiumi.data.TimelineItem
-import com.ybblab.jiumi.data.Wakeups
 import com.ybblab.jiumi.ui.icons.JiumiIcons
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -55,7 +54,8 @@ internal data class AppCategory(val id: String, val total: Long, val background:
     }
 }
 
-internal data class AppBehaviorTotals(val total: Long, val background: Long, val refused: Long, val lowerBound: Boolean)
+/** What an app's categories add up to, for an app whose every count lacks a time to plot. */
+internal data class AppBehaviorTotals(val total: Long, val lowerBound: Boolean)
 
 internal fun AppDetail.monitorCategories(): List<AppCategory> {
     val observed = summaries.associateBy { it.category }
@@ -107,9 +107,9 @@ internal suspend fun Report.appAttentionTimeline(key: AppKey, app: AppSummary?, 
 }
 
 @Composable
-internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, wakeups: Wakeups?, onOpenTimeline: (String) -> Unit) {
+internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, onOpenTimeline: (String) -> Unit) {
     Column(Modifier.padding(top = 8.dp)) {
-        if (categories.isEmpty() && wakeups == null) {
+        if (categories.isEmpty()) {
             EmptyCard(stringResource(R.string.timeline_empty))
             return@Column
         }
@@ -133,38 +133,6 @@ internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, wak
                 }
                 AppCategoryRow(category.title(), subtitle, icon, category.count()) { onOpenTimeline(id) }
             }
-            if (wakeups != null) {
-                if (categories.isNotEmpty()) InsetDivider()
-                AppCategoryRow(stringResource(R.string.section_wakeups),
-                    stringResource(R.string.app_monitor_wakeups_scope), JiumiIcons.Alarm, monitorCount(wakeups.total)) {
-                    onOpenTimeline(DEVICE_WAKEUPS)
-                }
-            }
-        }
-    }
-}
-
-internal fun LazyListScope.wakeupTimeline(wakeups: Wakeups?) {
-    item(key = "app-wakeups-summary") {
-        Column(Modifier.padding(top = 8.dp)) {
-            Card {
-                if (wakeups == null) ListRow(stringResource(R.string.app_monitor_wakeups_unavailable))
-                else {
-                    ListRow(stringResource(R.string.app_monitor_wakeups_scope),
-                        subtitle = stringResource(R.string.wakeups_note)) {
-                        TrailingValue(monitorCount(wakeups.total))
-                    }
-                }
-            }
-        }
-    }
-    if (wakeups == null) return
-    itemsIndexed(wakeups.receivers) { index, receiver ->
-        CardSlice(first = index == 0, last = index == wakeups.receivers.lastIndex) {
-            if (index > 0) InsetDivider(start = 16.dp)
-            ListRow(receiver.name, subtitle = stringResource(R.string.recent_at, shortDateTime(receiver.lastAt))) {
-                TrailingValue(monitorCount(receiver.wakes))
-            }
         }
     }
 }
@@ -181,8 +149,6 @@ private fun AppCategoryRow(title: String, subtitle: String?, icon: ImageVector, 
         }
     }
 }
-
-internal const val DEVICE_WAKEUPS = "device-wakeups"
 
 internal fun LazyListScope.appNetworkItems(
     detail: AppDetail,

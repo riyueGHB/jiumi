@@ -8,7 +8,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Copies the monitor's spool and the system access history into the local store. */
-class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
+/** [onFailure] hears of a read that failed, for a problem report. */
+class JiumiSync(
+    private val store: JiumiStore,
+    private val rules: AccessRules,
+    private val onFailure: (what: String, error: Throwable) -> Unit = { _, _ -> }
+) {
 
     private var discreteRetryAfter = 0L
     private var countsRetryAfter = 0L
@@ -25,14 +30,14 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
             discreteRetryAfter = elapsed + HISTORY_RETRY_MS
             val discrete = runCatching { pullDiscrete(service) }
                 .onSuccess { store.setMeta(store.writableDatabase, KEY_DISCRETE_READ_AT, now) }
-                .onFailure { android.util.Log.w(TAG, "system access record not read", it) }
+                .onFailure { android.util.Log.w(TAG, "system access record not read", it); onFailure("system access record not read", it) }
             changed = changed || discrete.getOrDefault(false)
         }
         if (elapsed >= countsRetryAfter && now - store.meta(KEY_COUNTS_READ_AT) >= COUNTS_EVERY_MS) {
             countsRetryAfter = elapsed + HISTORY_RETRY_MS
             val counts = runCatching { pullCounts(service, now) }
                 .onSuccess { store.setMeta(store.writableDatabase, KEY_COUNTS_READ_AT, now) }
-                .onFailure { android.util.Log.w(TAG, "system access counts not read", it) }
+                .onFailure { android.util.Log.w(TAG, "system access counts not read", it); onFailure("system access counts not read", it) }
             changed = changed || counts.getOrDefault(false)
         }
         return changed
@@ -51,9 +56,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
             val more = page.getBoolean("more")
             check(next == offset + events.length() && (!more || next > offset)) { "Invalid discrete history page" }
             if (events.length() == 0) break
-            val db = store.writableDatabase
-            db.beginTransaction()
-            try {
+            store.write { db ->
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
                     val uid = e.getInt("uid")
@@ -68,9 +71,6 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
                     changed = changed || inserted
                 }
                 if (!more) store.setMeta(db, KEY_DISCRETE_FROM, events.getJSONObject(events.length() - 1).getLong("t"))
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
             if (!more) break
             offset = next
@@ -135,9 +135,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
             }
             if (events.length() == 0 && after == last && cursorValid) break
             check(!more || events.length() > 0) { "Empty event page with more rows" }
-            val db = store.writableDatabase
-            db.beginTransaction()
-            try {
+            store.write { db ->
                 var lost = 0L
                 var lossTime = 0L
                 for (i in 0 until events.length()) {
@@ -163,10 +161,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
                 epoch = pageEpoch
                 store.setMeta(db, KEY_EVENT_EPOCH, epoch)
                 store.setMeta(db, KEY_EVENT_SEQ, after)
-                db.setTransactionSuccessful()
                 if (lost > 0) stored++
-            } finally {
-                db.endTransaction()
             }
             if (!more) break
         }

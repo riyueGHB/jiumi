@@ -29,6 +29,11 @@ interface IProbeService {
     String readHistoricalOps(long sinceTime, int skip, int max);
     /** The monitor's own resource use. Returns JSON. */
     String footprint();
+    /**
+     * For a problem report: JSON {"uid","pid","context" (its SELinux context),"uptimeMs","log" (the end
+     * of its own log: collectors started or refused, exits)}. Holds no recorded events.
+     */
+    String diagnostics();
     /** Stops the collectors, writes their remaining events, and returns true if trace records were lost. */
     boolean finishRecording();
     void shutdown();
@@ -54,12 +59,6 @@ interface IProbeService {
      * {"name":provider,"uid":n,"pkg":name}.
      */
     String locationProviders();
-    /**
-     * How often the calling user's app's alarms woke the phone since boot, from the alarm service.
-     * JSON {"sinceBootMs":n,"wakeups":n,"receivers":[{"tag","wakes","lastAgoMs"}]}; "wakeups" and
-     * "receivers" are missing when the system lists no alarm of the app.
-     */
-    String alarmWakeups(String packageName);
     /**
      * Reads or changes a single installed app’s access. Returns verified state and operation results.
      * [expert] lets through changes that reach past the one app; the result names each in "warn".

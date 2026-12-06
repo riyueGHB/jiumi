@@ -40,6 +40,20 @@ class DomainNames(lookups: List<JiumiStore.Lookup>) {
          * equal. Only literal addresses are parsed; nothing is looked up.
          */
         fun canonical(addr: String): String? {
+            // A month of records repeats the same few thousand addresses hundreds of thousands of times.
+            synchronized(spellings) { spellings[addr] }?.let { return it.ifEmpty { null } }
+            val spelled = spell(addr)
+            synchronized(spellings) {
+                if (spellings.size >= MAX_SPELLINGS) spellings.clear()
+                spellings[addr] = spelled.orEmpty()
+            }
+            return spelled
+        }
+
+        private val spellings = HashMap<String, String>()
+        private const val MAX_SPELLINGS = 50_000
+
+        private fun spell(addr: String): String? {
             val literal = if (':' in addr) addr.all { it in "0123456789abcdefABCDEF:." }
                 else addr.count { it == '.' } == 3 && addr.split('.').all { part ->
                     part.isNotEmpty() && part.all { it in '0'..'9' } && part.toIntOrNull() in 0..255

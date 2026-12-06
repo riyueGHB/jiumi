@@ -43,14 +43,15 @@ object Overlap {
         accesses.forEach { (a, _) -> room[a] = a.count }
         val byKey = accesses.filter { it.first.pkg != null }.groupBy({ (access, category) ->
             AppKey(access.uid, access.pkg) to category
-        }, { it.first })
+        }, { it.first }).mapValues { (_, list) -> Candidates(list) }
         val absorbed = LinkedHashMap<JiumiStore.Access, MutableList<JiumiStore.Call>>()
         val left = ArrayList<Pair<JiumiStore.Call, String>>()
         for (entry in calls.sortedBy { it.first.t }) {
             val (call, category) = entry
             var remaining = call.count
             val key = AppKey(call.uid, ownerOf(call))
-            val candidates = (listOf(category) + (recordedAs(category) - category)).flatMap { byKey[key to it].orEmpty() }
+            val candidates = (listOf(category) + (recordedAs(category) - category))
+                .flatMap { byKey[key to it]?.near(call).orEmpty() }
             for (a in candidates) {
                 if (remaining == 0) break
                 if (!matches(a, call)) continue
@@ -63,6 +64,41 @@ object Overlap {
             if (remaining > 0) left += (if (remaining == call.count) call else call.copy(count = remaining)) to category
         }
         return Result(left, absorbed)
+    }
+
+    /**
+     * One app's accesses of one category, by start. Only those that can meet a call are looked at:
+     * none starting after it ends, none ending (as [matches] reckons) well before it starts.
+     */
+    private class Candidates(list: List<JiumiStore.Access>) {
+        // Positions in the given order, by start: what is returned keeps the given order.
+        private val order = list.indices.sortedBy { list[it].t }
+        private val sorted = order.map { list[it] }
+        private val starts = LongArray(sorted.size) { sorted[it].t }
+        // The latest end among each prefix; at least as late as [matches] lets any of them reach.
+        private val reach = LongArray(sorted.size).also { reach ->
+            var latest = Long.MIN_VALUE
+            sorted.forEachIndexed { i, a -> latest = maxOf(latest, a.t, a.end); reach[i] = latest }
+        }
+
+        fun near(call: JiumiStore.Call): List<JiumiStore.Access> {
+            val from = call.t - SLACK_MS - SystemRecord.MINUTE_MS
+            var low = 0
+            var high = reach.size
+            while (low < high) {
+                val mid = (low + high) ushr 1
+                if (reach[mid] < from) low = mid + 1 else high = mid
+            }
+            val first = low
+            low = first
+            high = starts.size
+            while (low < high) {
+                val mid = (low + high) ushr 1
+                if (starts[mid] <= call.end + SLACK_MS) low = mid + 1 else high = mid
+            }
+            if (first >= low) return emptyList()
+            return (first until low).sortedBy { order[it] }.map { sorted[it] }
+        }
     }
 
     private data class NoteKey(
