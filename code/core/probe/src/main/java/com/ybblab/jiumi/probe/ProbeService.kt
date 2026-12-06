@@ -209,6 +209,27 @@ internal class ProbeService(
             .toString()
     }
 
+    override fun diagnostics(): String {
+        enforceOwner()
+        val log = File(dataDirectory, "probe.log")
+        val text = runCatching {
+            java.io.RandomAccessFile(log, "r").use { file ->
+                val start = (file.length() - DIAGNOSTIC_LOG_BYTES).coerceAtLeast(0L)
+                file.seek(start)
+                ByteArray((file.length() - start).toInt()).also(file::readFully).toString(Charsets.UTF_8)
+                    // A cut line at the start is dropped.
+                    .let { if (start > 0) it.substringAfter('\n') else it }
+            }
+        }.getOrElse { "unreadable: ${it.javaClass.simpleName}" }
+        return JSONObject()
+            .put("uid", Process.myUid())
+            .put("pid", Process.myPid())
+            .put("context", ProbeMain.selinuxContext())
+            .put("uptimeMs", SystemClock.elapsedRealtime() - startedAt)
+            .put("log", text)
+            .toString()
+    }
+
     private var stopPartial: Boolean? = null
     @Volatile private var stopping = false
     val isRecording get() = !stopping
@@ -481,6 +502,7 @@ internal class ProbeService(
         const val FIRST_MAKER_OP = 1_000
         const val PER_USER_RANGE = 100_000
         const val MAX_OUTPUT = 2_000
+        const val DIAGNOSTIC_LOG_BYTES = 48 * 1024L
         val PACKAGE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
     }
 }
