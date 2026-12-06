@@ -227,14 +227,14 @@ private fun summarizeNetwork(nets: List<TimelineItem.NetItem>): TimelineItem.Net
 }
 
 /**
- * Builds report views from the store. [ownerOf] maps a calling process to its package; [excludedUid]
+ * Builds report views from the store. [resolveOwner] maps a calling process to its package; [excludedUid]
  * is this app, which is not part of its own record.
  */
 class ReportBuilder(
     private val store: JiumiStore,
     private val rules: AccessRules,
     private val excludedUid: Int,
-    private val ownerOf: (uid: Int, process: String?) -> String?,
+    private val resolveOwner: (uid: Int, process: String?) -> String?,
     private val traffic: (from: Long, to: Long) -> Map<Int, NetworkUsage.Traffic> = { _, _ -> emptyMap() },
     private val kindOf: (AppKey) -> AppKind = { AppKind.THIRD_PARTY },
     private val attentionRules: AttentionRules? = null,
@@ -245,6 +245,14 @@ class ReportBuilder(
     /** Whether [pkg] is bound by the system as one of its location providers. */
     private val locationProviderOf: (pkg: String?) -> Boolean = { false }
 ) {
+    private class Owner(val pkg: String?)
+    // A month of records asks for the owners of the same few hundred callers hundreds of thousands of
+    // times; each report and detail starts afresh, so an app installed meanwhile is still seen.
+    private val owners = java.util.concurrent.ConcurrentHashMap<Pair<Int, String?>, Owner>()
+
+    private fun ownerOf(uid: Int, process: String?): String? =
+        owners.getOrPut(uid to process) { Owner(resolveOwner(uid, process)) }.pkg
+
     private data class GroupedRecords(val inputs: List<TimelineItem>, val records: List<TimelineItem>)
     private val groupedByWindow = LinkedHashMap<Long, Map<AppKey, GroupedRecords>>()
 
@@ -266,6 +274,7 @@ class ReportBuilder(
     fun report(from: Long, to: Long, reuseGroups: Boolean = false): Report {
         // Interactive ranges may overlap. Two snapshots cover the selected range and the running session.
         // Exports and notification-only reports do not need to retain their raw grouping inputs.
+        owners.clear()
         val previous = if (reuseGroups) synchronized(groupedByWindow) { groupedByWindow[from] }.orEmpty() else emptyMap()
         val next = if (reuseGroups) HashMap<AppKey, GroupedRecords>() else null
         val data = classify(store.accesses(from, to, activeOnlyOps = rules.activeOnlyOps), store.calls(from, to))
@@ -368,6 +377,7 @@ class ReportBuilder(
     }
 
     fun detail(key: AppKey, from: Long, to: Long): AppDetail {
+        owners.clear()
         val data = classify(store.accesses(from, to, key.uid, rules.activeOnlyOps), store.calls(from, to, key.uid))
         val ownsUidTraffic = key.uid != excludedUid && ownerOf(key.uid, null) == key.pkg
         val contacts = if (ownsUidTraffic) store.connections(from, to, key.uid).filterNot(::isLookupTraffic).map(::persistent) else emptyList()

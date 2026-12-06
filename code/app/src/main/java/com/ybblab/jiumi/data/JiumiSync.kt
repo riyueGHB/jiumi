@@ -51,9 +51,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
             val more = page.getBoolean("more")
             check(next == offset + events.length() && (!more || next > offset)) { "Invalid discrete history page" }
             if (events.length() == 0) break
-            val db = store.writableDatabase
-            db.beginTransaction()
-            try {
+            store.write { db ->
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
                     val uid = e.getInt("uid")
@@ -68,9 +66,6 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
                     changed = changed || inserted
                 }
                 if (!more) store.setMeta(db, KEY_DISCRETE_FROM, events.getJSONObject(events.length() - 1).getLong("t"))
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
             if (!more) break
             offset = next
@@ -135,9 +130,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
             }
             if (events.length() == 0 && after == last && cursorValid) break
             check(!more || events.length() > 0) { "Empty event page with more rows" }
-            val db = store.writableDatabase
-            db.beginTransaction()
-            try {
+            store.write { db ->
                 var lost = 0L
                 var lossTime = 0L
                 for (i in 0 until events.length()) {
@@ -163,10 +156,7 @@ class JiumiSync(private val store: JiumiStore, private val rules: AccessRules) {
                 epoch = pageEpoch
                 store.setMeta(db, KEY_EVENT_EPOCH, epoch)
                 store.setMeta(db, KEY_EVENT_SEQ, after)
-                db.setTransactionSuccessful()
                 if (lost > 0) stored++
-            } finally {
-                db.endTransaction()
             }
             if (!more) break
         }

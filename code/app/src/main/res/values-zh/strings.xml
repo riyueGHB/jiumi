@@ -418,6 +418,7 @@
     <string name="act_access_notifications">读取通知</string>
     <string name="key_action">动作</string>
     <string name="log_section_same_action">同一动作的系统调用</string>
+    <string name="records_kept_note">监测记录保留最近 30 天，更早的会自动清除。</string>
     <string name="settings_export">导出日志</string>
     <string name="section_data">数据</string>
     <string name="export_range_all">全部记录</string>

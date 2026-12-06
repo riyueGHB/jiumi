@@ -1449,6 +1449,13 @@ class MonitorController(
 
     private class Built(val report: Report, val window: Pair<Long, Long>, val spans: List<LongRange>, val activity: Activity)
 
+    private class Shown(val built: Built, val session: SessionView?, val at: Long)
+
+    /** Each range's latest report, a few at most, so switching back shows one at once. */
+    private val lastBuilt = object : LinkedHashMap<Pair<Range, Long?>, Shown>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Range, Long?>, Shown>) = size > KEPT_REPORTS
+    }
+
     private fun build(range: Range, session: SessionView?, now: Long): Built {
         val window = window(session, now, range)
         val report = builder.report(window.first, window.second, reuseGroups = true)
@@ -1461,18 +1468,31 @@ class MonitorController(
 
     private fun rebuild() {
         val now = System.currentTimeMillis()
+        // Records are kept for the longest range shown, rolling; older ones go once an hour.
+        if (now - prunedAt >= PRUNE_EVERY_MS) {
+            runCatching { store.prune(daysEndingToday(now, KEPT_DAYS)) }
+                .onFailure { android.util.Log.w(TAG, "old records not removed", it) }
+            prunedAt = now
+        }
         val requested = local.value
         val range = requested.range
         val selected = requested.selected
         val session = chosenSession(now, selected)
         val current = build(range, session, now)
+        synchronized(lastBuilt) { lastBuilt[range to selected] = Shown(current, session, now) }
         val window = current.window
         // The open session, for the running monitor's card: the same curve as the session range shows.
         val open = store.sessions().firstOrNull()?.takeIf { it.end == null }
         val live = when {
             open == null -> null
             range == Range.SESSION && selected == null -> current
-            else -> build(Range.SESSION, SessionView(open, coverage(open, now), now, latest = true), now)
+            // Behind another range, the running session's card can lag a little: it is rebuilt at most
+            // once a minute instead of with every pull, which would double each rebuild.
+            else -> synchronized(lastBuilt) { lastBuilt[Range.SESSION to null] }
+                ?.takeIf { now - it.at < LIVE_CARD_EVERY_MS && it.session?.session?.id == open.id }?.built
+                ?: SessionView(open, coverage(open, now), now, latest = true).let { view ->
+                    build(Range.SESSION, view, now).also { synchronized(lastBuilt) { lastBuilt[Range.SESSION to null] = Shown(it, view, now) } }
+                }
         }
         local.update {
             if (it.range != range || it.selected != selected) it else it.copy(ledger = current.report, session = session, window = window, spans = current.spans,
@@ -1486,6 +1506,7 @@ class MonitorController(
     }
 
     // Kept under syncLock.
+    private var prunedAt = 0L
     private var rebuiltAt = 0L
     private var rebuildCostMs = 0L
     private var pendingLive = false
@@ -1512,7 +1533,13 @@ class MonitorController(
     }
 
     fun setRange(range: Range, sessionId: Long? = null) {
-        val previous = local.getAndUpdate { it.copy(range = range, selected = sessionId) }
+        val shown = synchronized(lastBuilt) { lastBuilt[range to sessionId] }
+        val previous = local.getAndUpdate {
+            // What this range showed last time stands in, at once, until it is rebuilt.
+            val switched = it.copy(range = range, selected = sessionId)
+            if (shown == null) switched else switched.copy(ledger = shown.built.report, session = shown.session,
+                window = shown.built.window, spans = shown.built.spans, activity = shown.built.activity, shownRange = range)
+        }
         if (previous.range == range && previous.selected == sessionId) return
         // Only the report is rebuilt: the live refresh keeps pulling from the monitor, and waiting for
         // a full sync here made every switch lag.
@@ -1540,7 +1567,7 @@ class MonitorController(
         Range.SESSION -> session?.let { it.session.start to (it.session.end ?: now) } ?: (now to now)
         Range.TODAY -> daysEndingToday(now, 1) to now
         Range.WEEK -> daysEndingToday(now, 7) to now
-        Range.MONTH -> daysEndingToday(now, 30) to now
+        Range.MONTH -> daysEndingToday(now, KEPT_DAYS) to now
     }
 
     /** Local midnight [days] - 1 days before today's. */
@@ -1599,6 +1626,12 @@ class MonitorController(
     private fun definesPermission(name: String) = runCatching { context.packageManager.getPermissionInfo(name, 0) }.isSuccess
 
     private companion object {
+        /** Days of records kept, the longest range shown included. */
+        const val KEPT_DAYS = 30
+        const val PRUNE_EVERY_MS = 60 * 60_000L
+        /** Reports kept for switching ranges: the four ranges of the current session. */
+        const val KEPT_REPORTS = 4
+        const val LIVE_CARD_EVERY_MS = 60_000L
         const val TAG = "JiumiSync"
         const val SHIZUKU_TAG = "JiumiShizuku"
         const val KEY_SPOOL_MB = "spool_limit_mb"

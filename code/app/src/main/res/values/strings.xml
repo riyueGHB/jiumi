@@ -423,6 +423,7 @@
     <string name="act_access_notifications">Read notifications</string>
     <string name="key_action">Action</string>
     <string name="log_section_same_action">Calls of the same action</string>
+    <string name="records_kept_note">Monitoring records are kept for the last 30 days; older ones are removed automatically.</string>
     <string name="settings_export">Export logs</string>
     <string name="section_data">Data</string>
     <string name="export_range_all">All records</string>
