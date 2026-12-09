@@ -366,8 +366,9 @@ internal fun ChangedAppsScreen(controller: MonitorController, labels: AppLabels,
     val scope = rememberCoroutineScope()
     val appsVersion by controller.appsVersion.collectAsStateWithLifecycle()
     val monitor by controller.state.collectAsStateWithLifecycle()
-    val changes by produceState(controller.accessSnapshot.value?.changes, appsVersion, monitor.running) { value = controller.changedApps() }
-    val groups = remember { controller.accessSnapshot.value?.groups ?: Capabilities.groupsOf(context) }
+    val snapshot by controller.accessSnapshot.collectAsStateWithLifecycle()
+    val changes by produceState(snapshot?.changes, snapshot?.changes, appsVersion, monitor.running) { value = controller.changedApps() }
+    val groups = remember(snapshot?.groups) { snapshot?.groups ?: Capabilities.groupsOf(context) }
     var working by remember { mutableStateOf(setOf<String>()) }
     var failed by remember { mutableStateOf(mapOf<String, Int>()) }
     var asking by remember { mutableStateOf<MonitorController.ChangedApp?>(null) }
