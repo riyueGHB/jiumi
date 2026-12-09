@@ -1055,6 +1055,7 @@ class AirModePairingManager(
             return@withLock true
         }
         val connection = activeConnection ?: AirAdbClient(LOCAL_ADB_HOST, port, loadOrCreateAdbKey(), allowUserAuthorization = true)
+        var restarted = false
         val closed = runCatching {
             if (connection !== activeConnection) connection.connect()
             val legacyPort = connection.shell("getprop service.adb.tcp.port")
@@ -1063,6 +1064,7 @@ class AirModePairingManager(
             val addresses = connection.shell("getprop service.adb.listen_addrs")
             if (addresses.exitCode != 0) return@runCatching false
             if (addresses.output.isNotBlank()) return@runCatching true
+            restarted = true
             connection.restartUsb()
             repeat(20) {
                 if (runCatching { java.net.Socket().use { it.connect(InetSocketAddress(LOCAL_ADB_HOST, port), 250) } }.isFailure) return@runCatching true
@@ -1071,10 +1073,13 @@ class AirModePairingManager(
             false
         }.getOrDefault(false)
         if (connection !== activeConnection) connection.runCatching { close() }
-        log.event("local listener close port=$port closed=$closed")
+        log.event("local listener close port=$port closed=$closed restarted=$restarted")
         if (closed) {
             prefs.edit().remove(KEY_LOCAL_PORT).remove(KEY_LOCAL_PORT_BOOT).apply()
-            markShellDown("local listener closed")
+            if (restarted) {
+                stopConnectAttempt()
+                markShellDown("local listener closed")
+            }
         } else {
             _failure.value = AirPairingFailure.LOCAL_PORT_CLOSE_FAILED
         }
@@ -1119,8 +1124,7 @@ class AirModePairingManager(
         disconnect()
         prefs.edit().remove(KEY_PAIRED).remove(KEY_PAIRING_REQUIRED).remove(KEY_LAST_CONNECT_PORT).apply()
         forgetVerifiedPort()
-        privateKeyFile().delete()
-        publicKeyFile().delete()
+        AirAdbKey.deleteFiles(privateKeyFile(), publicKeyFile())
         _pairingTrustState.value = PairingTrustState.UNPAIRED
         _failure.value = null
     }

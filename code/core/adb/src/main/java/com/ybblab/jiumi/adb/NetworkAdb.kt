@@ -89,6 +89,15 @@ class NetworkAdb(
                 }
             }
 
+            fun attempt(candidate: Int): Result.Ready? = when (val result = tryPort(candidate)) {
+                is Result.Ready -> result
+                is Result.NeedsAuthorization, Result.WrongIdentity -> {
+                    if (failure == Result.Unavailable) failure = result
+                    null
+                }
+                else -> null
+            }
+
             // Prefer the previously verified port, then the system's classic port or the default.
             // Discovery is limited to the traditional ADB service and always connects to loopback.
             val candidates = port?.let(::listOf)
@@ -96,22 +105,10 @@ class NetworkAdb(
                     readAdbPortProperty("persist.adb.tcp.port"), 5555)
             for (candidate in candidates) {
                 ensureActive()
-                when (val result = tryPort(candidate)) {
-                    is Result.Ready -> return@withLock result
-                    is Result.NeedsAuthorization, Result.WrongIdentity ->
-                        if (failure == Result.Unavailable) failure = result
-                    else -> Unit
-                }
+                attempt(candidate)?.let { return@withLock it }
             }
             if (port == null && failure !is Result.NeedsAuthorization) {
-                discoverPort()?.let { candidate ->
-                    when (val result = tryPort(candidate)) {
-                        is Result.Ready -> return@withLock result
-                        is Result.NeedsAuthorization, Result.WrongIdentity ->
-                            if (failure == Result.Unavailable) failure = result
-                        else -> Unit
-                    }
-                }
+                discoverPort()?.let { candidate -> attempt(candidate)?.let { return@withLock it } }
             }
             failure
         }

@@ -10,7 +10,9 @@ package com.ybblab.jiumi.probe
  */
 internal class StateHistory(private val keepMs: Long = KEEP_MS) {
     private val byUid = HashMap<Int, ArrayDeque<Pair<Long, String>>>()
+    private val evictedBeforeByUid = HashMap<Int, Long>()
     private val screen = ArrayDeque<Pair<Long, Boolean>>()
+    private var screenEvictedBefore = Long.MIN_VALUE
     /** Before this time nothing was observed. */
     @Volatile var since = Long.MAX_VALUE
         private set
@@ -23,49 +25,116 @@ internal class StateHistory(private val keepMs: Long = KEEP_MS) {
     }
 
     @Synchronized
+    fun recordNow(uid: Int, state: String) = record(uid, System.currentTimeMillis(), state)
+
+    @Synchronized
     fun record(uid: Int, t: Long, state: String) {
         val list = byUid.getOrPut(uid) { ArrayDeque() }
-        if (list.lastOrNull()?.second == state) return
-        list.addLast(t to state)
-        prune(list, t)
+        insertSorted(list, t, state, dedupConsecutive = false)
+        val evicted = prune(list, list.last().first)
+        if (evicted) evictedBeforeByUid[uid] = maxOf(evictedBeforeByUid[uid] ?: Long.MIN_VALUE, list.first().first)
     }
 
     @Synchronized
     fun recordScreen(t: Long, on: Boolean) {
-        if (screen.lastOrNull()?.second == on) return
-        screen.addLast(t to on)
-        prune(screen, t)
+        insertSorted(screen, t, on, dedupConsecutive = true)
+        if (prune(screen, screen.last().first)) {
+            screenEvictedBefore = maxOf(screenEvictedBefore, screen.first().first)
+        }
     }
 
     /**
      * The uid's state at [t]: the latest entry at or before it, "gone" when the uid was not seen
-     * running by then, null when [t] predates observation. The system reports a change a little
-     * after it happens, so a change reported within [REPORT_DELAY_MS] after [t] counts if it is
-     * the more active state: an app opening the camera as it comes to the front is in the front.
+     * running by then, null when [t] predates observation or was evicted. The system reports a
+     * change a little after it happens, so a change reported within [REPORT_DELAY_MS] after [t]
+     * counts if it is the more active state: an app opening the camera as it comes to the front is
+     * in the front.
      */
     @Synchronized
     fun stateAt(uid: Int, t: Long): String? {
         if (t < since) return null
+        val evictedBefore = evictedBeforeByUid[uid]
+        if (evictedBefore != null && t < evictedBefore) return null
         val list = byUid[uid] ?: return GONE
-        val at = list.lastOrNull { it.first <= t }?.second ?: GONE
-        val soon = list.filter { it.first > t && it.first <= t + REPORT_DELAY_MS }.map { it.second }
-        return (soon + at).minBy(::rank)
+        var low = 0
+        var high = list.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (list[mid].first <= t) low = mid + 1 else high = mid
+        }
+        var best = if (low > 0) list[low - 1].second else GONE
+        var bestRank = rank(best)
+        val limit = t + REPORT_DELAY_MS
+        var i = low
+        while (i < list.size && list[i].first <= limit) {
+            val candidate = list[i].second
+            val r = rank(candidate)
+            if (r < bestRank) {
+                best = candidate
+                bestRank = r
+            }
+            i++
+        }
+        return best
     }
 
     @Synchronized
-    fun screenAt(t: Long): Boolean? = if (t < since) null else screen.lastOrNull { it.first <= t }?.second
+    fun screenAt(t: Long): Boolean? {
+        if (t < since || t < screenEvictedBefore || screen.isEmpty()) return null
+        var low = 0
+        var high = screen.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (screen[mid].first <= t) low = mid + 1 else high = mid
+        }
+        return if (low > 0) screen[low - 1].second else null
+    }
 
-    private fun <T> prune(list: ArrayDeque<Pair<Long, T>>, now: Long) {
-        while (list.size > 1 && list[1].first < now - keepMs) list.removeFirst()
+    private fun <T> insertSorted(list: ArrayDeque<Pair<Long, T>>, t: Long, value: T, dedupConsecutive: Boolean) {
+        if (list.isEmpty()) {
+            list.addLast(t to value)
+            return
+        }
+        if (t >= list.last().first) {
+            val last = list.last()
+            if (dedupConsecutive && last.second == value) return
+            if (last.first == t && last.second == value) return
+            list.addLast(t to value)
+            return
+        }
+        // Maintain chronological order under concurrent binder delivery or wall-clock steps.
+        var pos = list.size
+        while (pos > 0 && list[pos - 1].first > t) pos--
+        if (pos > 0 && list[pos - 1].first == t && list[pos - 1].second == value) return
+        if (dedupConsecutive && pos > 0 && list[pos - 1].second == value) return
+        list.add(pos, t to value)
+        if (dedupConsecutive && pos + 1 < list.size && list[pos + 1].second == value) list.removeAt(pos + 1)
+    }
+
+    private fun <T> prune(list: ArrayDeque<Pair<Long, T>>, now: Long): Boolean {
+        var removed = false
+        while (list.size > 1 && list[1].first < now - keepMs) {
+            list.removeFirst()
+            removed = true
+        }
+        return removed
     }
 
     companion object {
         const val GONE = "gone"
         const val REPORT_DELAY_MS = 2_000L
-        private val ORDER = listOf("pers", "top", "fgsvc", "fg", "bg", "cch", GONE)
 
-        /** Lower is more active; unknown states rank with the least active. */
-        fun rank(state: String): Int = ORDER.indexOf(state).let { if (it < 0) ORDER.size else it }
+        /** Lower is more active; attended states ("pers", "top", "fg") always outrank unattended ones. */
+        fun rank(state: String): Int = when (state) {
+            "pers" -> 0
+            "top" -> 1
+            "fg" -> 2
+            "fgsvc" -> 3
+            "bg" -> 4
+            "cch" -> 5
+            GONE -> 6
+            else -> 7
+        }
         /** Long enough for the slowest consumer: a trace chunk parsed a few minutes after it was written. */
         const val KEEP_MS = 30 * 60_000L
     }

@@ -80,10 +80,11 @@ import com.ybblab.jiumi.ui.icons.JiumiIcons
 import com.ybblab.jiumi.ui.theme.Ink
 import com.ybblab.jiumi.ui.theme.LocalAppIsDark
 
-/** The three top-level places, in the order the bar shows them. */
+/** The top-level places, in the order the bar shows them. */
 enum class Tab(val label: Int, val icon: ImageVector) {
     MONITOR(R.string.tab_monitor, JiumiIcons.Shield),
     APPS(R.string.tab_apps, JiumiIcons.Apps),
+    PERMISSIONS(R.string.tab_permissions, JiumiIcons.Lock),
     SETTINGS(R.string.tab_settings, JiumiIcons.Settings)
 }
 
@@ -94,7 +95,7 @@ enum class Tab(val label: Int, val icon: ImageVector) {
 val LocalTabBarInset = compositionLocalOf { 0.dp }
 
 /**
- * The chosen tab's page under a floating bar of all three, as liquid glass: a clear capsule
+ * The chosen tab's page under a floating bar of all of them, as liquid glass: a clear capsule
  * that blurs whatever scrolls beneath, a raised pill under the chosen tab that slides between them.
  * The page runs to the bottom edge; [LocalTabBarInset] tells it how much to keep clear.
  */
@@ -135,11 +136,22 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, backdrop: Graphi
     val marginPx = with(density) { 24.dp.toPx() }
     val frosted = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val cachedGlass = remember {
+        object {
+            var width = -1f
+            var height = -1f
+            var margin = -1f
+            var band = -1f
+            var bend = -1f
+            var blur = -1f
+            var effect: androidx.compose.ui.graphics.RenderEffect? = null
+        }
+    }
     // Before Android 12 there is no blur, so the pane is near opaque to keep its labels legible.
     val tint = when {
         !blurs -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-        dark -> Color(0xFF1C1C1F).copy(alpha = 0.46f)
-        else -> Color(0xFFF5F5F8).copy(alpha = 0.50f)
+        dark -> Color(0xFF1C1C1F).copy(alpha = 0.38f)
+        else -> Color(0xFFF5F5F8).copy(alpha = 0.42f)
     }
     val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.6f) }) }
     // Light falls from above: a sheen over the upper part of the body, a glow along its foot where
@@ -183,8 +195,25 @@ private fun GlassTabBar(selected: Tab, onSelect: (Tab) -> Unit, backdrop: Graphi
                     // The backdrop is taken a margin wider than the bar, so the rim can bend in what
                     // lies just beyond it; the bar's clip trims the margin off again.
                     val m = marginPx
-                    frosted.renderEffect = liquidGlassEffect(size.width, size.height, m, bandPx, bendPx, blurPx)
-                        ?: BlurEffect(blurPx * 3, blurPx * 3, TileMode.Clamp)
+                    val effect = if (cachedGlass.effect != null &&
+                        cachedGlass.width == size.width && cachedGlass.height == size.height &&
+                        cachedGlass.margin == m && cachedGlass.band == bandPx &&
+                        cachedGlass.bend == bendPx && cachedGlass.blur == blurPx
+                    ) {
+                        cachedGlass.effect!!
+                    } else {
+                        (liquidGlassEffect(size.width, size.height, m, bandPx, bendPx, blurPx)
+                            ?: BlurEffect(blurPx * 3, blurPx * 3, TileMode.Clamp)).also {
+                            cachedGlass.width = size.width
+                            cachedGlass.height = size.height
+                            cachedGlass.margin = m
+                            cachedGlass.band = bandPx
+                            cachedGlass.bend = bendPx
+                            cachedGlass.blur = blurPx
+                            cachedGlass.effect = it
+                        }
+                    }
+                    frosted.renderEffect = effect
                     frosted.colorFilter = vivid
                     frosted.topLeft = IntOffset(-m.toInt(), -m.toInt())
                     frosted.record(IntSize((size.width + 2 * m).toInt(), (size.height + 2 * m).toInt())) {
@@ -261,4 +290,4 @@ private val BAR_HEIGHT: Dp = 48.dp
 private val BAR_GAP: Dp = 12.dp
 private val BAR_PADDING: Dp = 4.dp
 /** Each tab's share of the bar; the bar is only as wide as its tabs, not the screen. */
-private val TAB_WIDTH: Dp = 84.dp
+private val TAB_WIDTH: Dp = 68.dp

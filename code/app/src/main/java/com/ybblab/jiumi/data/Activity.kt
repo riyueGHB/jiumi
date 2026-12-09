@@ -22,11 +22,16 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
                val shared: BooleanArray = BooleanArray(buckets.size)) {
     val size: Int get() = buckets.size
 
+    private fun isFuture(i: Int): Boolean {
+        val start = startOf(i)
+        return start > until || (i > 0 && start == until && buckets.total[i] == 0 && !covered[i])
+    }
+
     /** Records per slot; null for a gap or a slot still to come. */
     val values: List<Int?> = (0 until buckets.size).map { i ->
         val count = buckets.total[i]
         when {
-            startOf(i) > until -> null
+            isFuture(i) -> null
             count == 0 && !covered[i] -> null
             else -> count
         }
@@ -44,7 +49,7 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
     val backgroundTotal: Int get() = values.indices.sumOf { if (values[it] == null) 0 else background[it] }
 
     /** Whether slot [i] holds no record and was not watched, as opposed to being still to come. */
-    fun unrecorded(i: Int): Boolean = values[i] == null && startOf(i) <= until
+    fun unrecorded(i: Int): Boolean = values[i] == null && !isFuture(i)
 
     companion object {
         /**
@@ -63,77 +68,94 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
             category: String? = null, routineKinds: Set<String> = emptySet(),
             offsetMs: (Long) -> Long = Behavior::localOffset
         ): Activity {
+            val fastOffset = Behavior.windowOffset(from, to, offsetMs)
             // Routine system callers have no app state to speak of: their records never count as background.
-            val routine = apps.filter { it.kind.id in routineKinds }.map { it.key }.toSet()
-            fun keep(item: TimelineItem) = category == null || when (item) {
-                is TimelineItem.AccessItem -> item.category == category
-                is TimelineItem.CallItem -> item.category == category
-                else -> false
-            }
-            val flat = entries.flatMap { e ->
-                ((e.item as? TimelineItem.Segment)?.members ?: listOf(e.item)).filter(::keep).map { LogEntry(e.key, it) }
-            }
-            // A refused attempt gave the app nothing: the chart counts what went through.
-            val plotted = flat.map { it.item }.filter { (it as? TimelineItem.AccessItem)?.access?.denied != true }
-            val buckets = Behavior.chart(plotted, from, to, offsetMs = offsetMs)
+            val routine = apps.filter { it.kind.id in routineKinds }.mapTo(HashSet()) { it.key }
+            val buckets = Behavior.buckets(from, to, fastOffset)
             val covered = BooleanArray(buckets.size)
             spans.forEach { span ->
                 val a = maxOf(span.first, from)
                 val b = minOf(span.last, to)
                 if (a >= b) return@forEach
-                val first = Behavior.index(buckets, a, offsetMs).coerceAtLeast(0)
-                val last = Behavior.index(buckets, b - 1, offsetMs).coerceAtMost(buckets.size - 1)
+                val first = Behavior.index(buckets, a, fastOffset).coerceAtLeast(0)
+                val last = Behavior.index(buckets, b - 1, fastOffset).coerceAtMost(buckets.size - 1)
                 for (i in first..last) covered[i] = true
             }
 
             val raised = attention.associate { it.id to it.apps.toSet() }
+            val raisedBg = raised[AttentionRules.BACKGROUND].orEmpty()
+            val raisedSent = raised[AttentionRules.SENT_IN_BACKGROUND].orEmpty()
             val counts = Array(buckets.size) { HashMap<String, Int>() }
             val background = IntArray(buckets.size)
-            fun behind(key: AppKey, t: Long, n: Int) {
-                if (key in routine) return
-                val i = Behavior.index(buckets, t, offsetMs)
-                if (i in 0 until buckets.size) background[i] += n
-            }
             val who = Array(buckets.size) { HashSet<AppKey>() }
-            fun add(item: String, key: AppKey, t: Long, n: Int) {
-                if (key !in raised[item].orEmpty() || n <= 0) return
-                val i = Behavior.index(buckets, t, offsetMs)
-                if (i !in 0 until buckets.size) return
+            val keys = HashSet<AppKey>()
+            fun bucketIndex(t: Long): Int = Behavior.indexForWindow(buckets, t, to, fastOffset)
+            fun add(item: String, key: AppKey, i: Int, n: Int) {
+                if (key !in raised[item].orEmpty() || n <= 0 || i !in 0 until buckets.size) return
                 counts[i].merge(item, n, Int::plus)
                 who[i] += key
             }
-            flat.forEach { entry ->
-                entry.item.let { item ->
-                    when (item) {
-                        is TimelineItem.AccessItem -> with(item.access) {
-                            if (!denied && ReportBuilder.isUnattended(state, screen)) {
-                                add(AttentionRules.BACKGROUND, entry.key, t, count)
-                                behind(entry.key, t, count)
+            fun processItem(key: AppKey, item: TimelineItem) {
+                when (item) {
+                    is TimelineItem.AccessItem -> {
+                        if (category != null && item.category != category) return
+                        val a = item.access
+                        if (a.denied) return
+                        val i = bucketIndex(a.t)
+                        if (i !in 0 until buckets.size) return
+                        buckets.total[i] += a.count
+                        if (ReportBuilder.isUnattended(a.state, a.screen)) {
+                            if (key !in routine) background[i] += a.count
+                            if (key in raisedBg && a.count > 0) {
+                                counts[i].merge(AttentionRules.BACKGROUND, a.count, Int::plus)
+                                who[i] += key
                             }
                         }
-                        is TimelineItem.CallItem -> with(item.call) {
-                            if (ReportBuilder.isUnattended(state, screen)) {
-                                add(AttentionRules.BACKGROUND, entry.key, t, count)
-                                behind(entry.key, t, count)
-                            }
-                        }
-                        is TimelineItem.NetItem -> if (item.sentInBackground) add(AttentionRules.SENT_IN_BACKGROUND, entry.key, item.t, 1)
-                        else -> Unit
                     }
+                    is TimelineItem.CallItem -> {
+                        if (category != null && item.category != category) return
+                        val c = item.call
+                        val i = bucketIndex(c.t)
+                        if (i !in 0 until buckets.size) return
+                        buckets.total[i] += c.count
+                        if (ReportBuilder.isUnattended(c.state, c.screen)) {
+                            if (key !in routine) background[i] += c.count
+                            if (key in raisedBg && c.count > 0) {
+                                counts[i].merge(AttentionRules.BACKGROUND, c.count, Int::plus)
+                                who[i] += key
+                            }
+                        }
+                    }
+                    is TimelineItem.NetItem -> if (category == null && item.sentInBackground && key in raisedSent) {
+                        val i = bucketIndex(item.t)
+                        if (i in 0 until buckets.size) {
+                            counts[i].merge(AttentionRules.SENT_IN_BACKGROUND, 1, Int::plus)
+                            who[i] += key
+                        }
+                    }
+                    else -> Unit
                 }
             }
-            val keys = entries.map { it.key }.toSet()
+            for (e in entries) {
+                keys += e.key
+                val seg = e.item as? TimelineItem.Segment
+                if (seg != null) {
+                    for (m in seg.members) processItem(e.key, m)
+                } else {
+                    processItem(e.key, e.item)
+                }
+            }
             apps.filter { it.key in keys }.forEach { app ->
-                app.frequent?.takeIf { category == null || it.category == category }?.let { add(AttentionRules.FREQUENT, app.key, it.from, it.count) }
+                app.frequent?.takeIf { category == null || it.category == category }?.let { add(AttentionRules.FREQUENT, app.key, bucketIndex(it.from), it.count) }
                 app.frequentDenied?.takeIf { category == null || it.category == category }
-                    ?.let { add(AttentionRules.FREQUENT_DENIED, app.key, it.from, it.count) }
+                    ?.let { add(AttentionRules.FREQUENT_DENIED, app.key, bucketIndex(it.from), it.count) }
             }
             // The system's slots, each within one of ours.
             val systemCount = LongArray(buckets.size)
             val systemBackground = LongArray(buckets.size)
             val systemApps = Array(buckets.size) { HashSet<AppKey>() }
             val systemBehind = LongArray(buckets.size)
-            val raisedBackground = raised[AttentionRules.BACKGROUND].orEmpty()
+            val raisedBackground = raisedBg
             val shared = BooleanArray(buckets.size)
             val sharedCount = LongArray(buckets.size)
             val sharedBehind = LongArray(buckets.size)
@@ -143,14 +165,14 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
                 // middle falls. A longer one is divided by time over the slots it covers within the
                 // window; when within it nobody can tell, so it is drawn apart and raises nothing.
                 if (s.to - s.from > buckets.stepMs + buckets.stepMs / 10) {
-                    share(s, buckets, from, to, offsetMs) { i, count, behind ->
+                    share(s, buckets, from, to, fastOffset) { i, count, behind ->
                         sharedCount[i] += count
                         if (s.key !in routine) sharedBehind[i] += behind
                         shared[i] = true
                     }
                     return@forEach
                 }
-                val i = Behavior.index(buckets, (s.from + s.to) / 2, offsetMs)
+                val i = Behavior.index(buckets, s.from + (s.to - s.from) / 2, fastOffset)
                 if (i !in 0 until buckets.size) return@forEach
                 systemCount[i] += s.count
                 if (s.key !in routine) systemBehind[i] += s.background
@@ -162,23 +184,27 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
                     systemCount[i] = sharedCount[i]
                     systemBehind[i] = sharedBehind[i]
                 } else shared[i] = false
-                // Where the system's count stands for the slot, so does its background part.
+                // Where the system's count stands for the slot, never lose already-observed background counts
+                // (e.g. screen-off reads the system does not mark background) or exceed the slot's total.
                 if (systemCount[i] > buckets.total[i]) {
                     buckets.total[i] = systemCount[i].coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    background[i] = systemBehind[i].coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 }
-                if (systemBackground[i] > (counts[i][AttentionRules.BACKGROUND] ?: 0)) {
-                    counts[i][AttentionRules.BACKGROUND] = systemBackground[i].coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                background[i] = maxOf(background[i].toLong(), systemBehind[i])
+                    .coerceAtMost(buckets.total[i].toLong()).toInt()
+                val raisedBg = systemBackground[i].coerceAtMost(background[i].toLong()).toInt()
+                if (raisedBg > (counts[i][AttentionRules.BACKGROUND] ?: 0)) {
+                    counts[i][AttentionRules.BACKGROUND] = raisedBg
                     who[i] += systemApps[i]
                 }
             }
             val hits = (0 until buckets.size).map { Hits(counts[it], who[it]) }
-            return Activity(buckets, covered, hits, to, offsetMs, background, shared)
+            return Activity(buckets, covered, hits, to, fastOffset, background, shared)
         }
 
         /**
          * [slot]'s count and background part divided over the buckets it overlaps between [from] and
-         * [to], in proportion to the time of each; rounded as it goes, so the shares add up.
+         * [to], in proportion to the time of each; rounded as it goes, so the shares add up and
+         * each bucket's background share stays within its count share.
          */
         private fun share(slot: SystemSlot, buckets: Buckets, from: Long, to: Long, offsetMs: (Long) -> Long,
                           place: (Int, Long, Long) -> Unit) {
@@ -188,17 +214,33 @@ class Activity(val buckets: Buckets, val covered: BooleanArray, val hits: List<H
             if (length <= 0 || a >= b) return
             val first = Behavior.index(buckets, a, offsetMs).coerceAtLeast(0)
             val last = Behavior.index(buckets, b - 1, offsetMs).coerceAtMost(buckets.size - 1)
-            var covered = a - slot.from
-            var count = slot.count * covered / length
-            var behind = slot.background * covered / length
+            val startCovered = a - slot.from
+            val endCovered = b - slot.from
+            val startCount = slot.count * startCovered / length
+            val totalCount = (slot.count * endCovered / length) - startCount
+            if (totalCount <= 0L) return
+            val startBehind = slot.background * startCovered / length
+            val totalBehind = ((slot.background * endCovered / length) - startBehind).coerceIn(0L, totalCount)
+            var count = startCount
+            var placedCount = 0L
+            var placedBehind = 0L
             for (i in first..last) {
                 val end = minOf(b, Behavior.startOf(buckets, i + 1, offsetMs))
-                covered = end - slot.from
+                val covered = end - slot.from
                 val nextCount = slot.count * covered / length
-                val nextBehind = slot.background * covered / length
-                if (nextCount > count) place(i, nextCount - count, nextBehind - behind)
+                val deltaCount = nextCount - count
+                if (deltaCount > 0L) {
+                    val remCount = totalCount - placedCount
+                    val remBehind = totalBehind - placedBehind
+                    val targetBehind = (slot.background * covered / length) - startBehind
+                    val lo = maxOf(0L, remBehind - (remCount - deltaCount))
+                    val hi = minOf(deltaCount, remBehind)
+                    val deltaBehind = (targetBehind - placedBehind).coerceIn(lo, hi)
+                    place(i, deltaCount, deltaBehind)
+                    placedCount += deltaCount
+                    placedBehind += deltaBehind
+                }
                 count = nextCount
-                behind = nextBehind
             }
         }
     }

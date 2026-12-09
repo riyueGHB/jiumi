@@ -5,8 +5,6 @@ package com.ybblab.jiumi.data
 
 /** Relates recorded connections to each other and to accesses in time. */
 object NetCorrelation {
-    /** Connections are seen at the monitor's polling interval, so one may be noticed a little late. */
-    const val POLL_SLACK_MS = 5_000L
     /** The monitor ends a contact after 60 s unseen; a later span at most one poll beyond that continues it. */
     const val CONTINUATION_MS = 70_000L
 

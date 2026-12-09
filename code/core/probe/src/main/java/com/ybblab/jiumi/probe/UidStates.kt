@@ -70,14 +70,20 @@ internal class UidStates(context: Context) {
         pkg?.let { runCatching { recordedState(op, uid, it, t) }.getOrNull() } ?: stateAt(uid, t)
 
     private fun recordedState(op: String, uid: Int, pkg: String, t: Long): String? {
-        val forPackage = AppOpsManager::class.java.getMethod("getOpsForPackage", Int::class.java, String::class.java, Array<String>::class.java)
-        val packages = forPackage.invoke(appOps, uid, pkg, arrayOf(op)) as? List<*> ?: return null
-        val entry = packages.firstNotNullOfOrNull { p -> (p!!.javaClass.getMethod("getOps").invoke(p) as List<*>).firstOrNull() } ?: return null
+        val packages = getOpsForPackageMethod.invoke(appOps, uid, pkg, arrayOf(op)) as? List<*> ?: return null
+        val entry = packages.firstNotNullOfOrNull { p ->
+            val ops = (p!!.javaClass.getMethod("getOps").invoke(p) as List<*>)
+            ops.firstOrNull()
+        } ?: return null
         val lastAccess = entry.javaClass.getMethod("getLastAccessTime", Int::class.java, Int::class.java, Int::class.java)
-        val (uidState, time) = UID_STATES.map { (code, _) -> code to (lastAccess.invoke(entry, code, code, OP_FLAGS_ALL) as Long) }
-            .maxBy { it.second }
-        if (time <= 0 || kotlin.math.abs(time - t) > MATCH_MS) return null
-        return UID_STATES.getValue(uidState)
+        var bestState = -1
+        var bestTime = Long.MIN_VALUE
+        for ((code, _) in UID_STATES) {
+            val time = lastAccess.invoke(entry, code, code, OP_FLAGS_ALL) as Long
+            if (time > bestTime) { bestTime = time; bestState = code }
+        }
+        if (bestTime <= 0 || kotlin.math.abs(bestTime - t) > MATCH_MS) return null
+        return UID_STATES[bestState]
     }
 
     private fun listen(cutpoint: Int): Any {
@@ -87,7 +93,7 @@ internal class UidStates(context: Context) {
                 "onUidImportance" -> {
                     val uid = args[0] as Int
                     val state = name(args[1] as Int)
-                    history.record(uid, System.currentTimeMillis(), state)
+                    history.recordNow(uid, state)
                     onChange?.invoke(uid, state)
                 }
                 "hashCode" -> System.identityHashCode(proxy)
@@ -101,12 +107,11 @@ internal class UidStates(context: Context) {
         return listener
     }
 
-    /** The state now, from a process list kept for [CACHE_MS]. */
+    /** The state now, from a process list kept for [CACHE_MS] (including negative hits for gone/native UIDs). */
     @Synchronized
     fun state(uid: Int): String {
         val now = System.currentTimeMillis()
-        // A process that started after the cached list was taken is looked up once more.
-        if (now - importanceAt > CACHE_MS || uid !in importanceByUid) {
+        if (importanceAt == 0L || now - importanceAt > CACHE_MS) {
             importanceByUid = runCatching {
                 activityManager.runningAppProcesses.orEmpty()
                     .groupBy { it.uid }.mapValues { (_, list) -> list.minOf { it.importance } }
@@ -126,6 +131,9 @@ internal class UidStates(context: Context) {
     }
 
     private companion object {
+        val getOpsForPackageMethod by lazy {
+            AppOpsManager::class.java.getMethod("getOpsForPackage", Int::class.java, String::class.java, Array<String>::class.java)
+        }
         const val CACHE_MS = 2_000L
         const val SCREEN_POLL_MS = 1_000L
         /** How far apart an access event and the access AppOps recorded may be to be the same one. */

@@ -56,6 +56,12 @@ import com.ybblab.jiumi.ui.PairingCodeScreen
 import com.ybblab.jiumi.ui.PairingOptionsScreen
 import com.ybblab.jiumi.ui.NetworkAdbScreen
 import com.ybblab.jiumi.ui.SetupScreen
+import com.ybblab.jiumi.ui.AppBackgroundScreen
+import com.ybblab.jiumi.ui.AppProfileScreen
+import com.ybblab.jiumi.ui.CapabilityScreen
+import com.ybblab.jiumi.ui.ChangedAppsScreen
+import com.ybblab.jiumi.ui.DomainBypassScreen
+import com.ybblab.jiumi.ui.PermissionsScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -215,13 +221,16 @@ class MainActivity : AppCompatActivity() {
                             Tab.MONITOR -> monitorContent(null, homeTimeline, null)
                             Tab.APPS -> AppsScreen(controller, preferences, labels, onOpenApp = openApp,
                                 onOpenModule = { push("apex:$it") })
+                            Tab.PERMISSIONS -> PermissionsScreen(controller,
+                                onOpenCapability = { push("capability:$it") },
+                                onOpenChanged = { push("changed-apps") },
+                                onOpenNetworkManagement = { push("network-management") })
                             Tab.SETTINGS -> SettingsScreen(
                                 preferences,
                                 onOpenSection = { push("settings:${it.name}") },
                                 onOpenTheme = { push("theme") },
                                 onOpenLanguage = { push("language") },
-                                onOpenAbout = { push("about") },
-                                onOpenNetworkManagement = { push("network-management") }
+                                onOpenAbout = { push("about") }
                             )
                         } }
                     }
@@ -235,8 +244,27 @@ class MainActivity : AppCompatActivity() {
                         AppDetailScreen(controller, labels, key, appPages.getOrPut(pageKey(stack.size)) { AppDetailSnapshot() },
                             onBack = pop, onOpenLog = openLog,
                             onOpenAppManagement = { push("settings:${SettingsSection.MANAGEMENT.name}") },
-                            onOpenAccess = { kind -> openAccess(key, kind) })
+                            onOpenAccess = { kind -> openAccess(key, kind) },
+                            onOpenBackground = { push("background:${key.uid}|${key.pkg.orEmpty()}") },
+                            onOpenProfile = { push("profile:${key.uid}|${key.pkg.orEmpty()}") },
+                            onOpenExport = { push("export:${key.uid}|${key.pkg.orEmpty()}") })
                     }
+                    top.startsWith("background:") -> {
+                        val (uid, pkg) = top.removePrefix("background:").split('|', limit = 2)
+                        AppBackgroundScreen(controller, labels, AppKey(uid.toInt(), pkg), onBack = pop)
+                    }
+                    top.startsWith("profile:") -> {
+                        val (uid, pkg) = top.removePrefix("profile:").split('|', limit = 2)
+                        AppProfileScreen(controller, labels, AppKey(uid.toInt(), pkg), onBack = pop, onOpenApp = openApp)
+                    }
+                    top.startsWith("export:") -> {
+                        val (uid, pkg) = top.removePrefix("export:").split('|', limit = 2)
+                        ExportScreen(controller, labels, onBack = pop, only = AppKey(uid.toInt(), pkg.ifEmpty { null }))
+                    }
+                    top.startsWith("capability:") ->
+                        CapabilityScreen(controller, labels, top.removePrefix("capability:"), onBack = pop, onOpenApp = openApp)
+                    top == "changed-apps" -> ChangedAppsScreen(controller, labels, onBack = pop, onOpenApp = openApp)
+                    top == "domain-bypass" -> DomainBypassScreen(controller, labels, onBack = pop)
                     top.startsWith("apex:") ->
                         SystemModuleScreen(controller, labels, top.removePrefix("apex:"), onBack = pop, onOpenApp = openApp)
                     top.startsWith("access:") -> {
@@ -267,6 +295,7 @@ class MainActivity : AppCompatActivity() {
                             onOpenPairing = { push("pairing") },
                             onOpenNetwork = { push("network-adb") },
                             onOpenMonitoringExclusions = { push("monitoring-exclusions") },
+                            onOpenDomainBypass = { push("domain-bypass") },
                             onOpenAppSort = { push("app-sort") },
                             onHideFromRecentsChange = { hide ->
                                 preferences.setHideFromRecents(hide)

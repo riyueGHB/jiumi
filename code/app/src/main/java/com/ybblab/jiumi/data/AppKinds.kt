@@ -25,7 +25,7 @@ class AppKinds(private val pm: PackageManager) {
         val info = key.pkg?.takeIf { it !in PLATFORM }
             ?.let { runCatching { pm.getApplicationInfo(it, PackageManager.MATCH_UNINSTALLED_PACKAGES) }.getOrNull() }
             ?: return@getOrPut AppKind.SYSTEM
-        if (key.uid < FIRST_APP_UID) AppKind.SYSTEM_APP
+        if (key.uid >= 0 && key.uid % 100_000 < FIRST_APP_UID) AppKind.SYSTEM_APP
         else if (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) AppKind.PREINSTALLED
         else AppKind.THIRD_PARTY
     }

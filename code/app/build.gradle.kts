@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 35
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 19
-        versionName = "0.8.2"
+        versionCode = 20
+        versionName = "0.9.0"
         buildConfigField("String", "REPOSITORY", "\"$repository\"")
         externalNativeBuild { cmake { targets += "jiumi_shell" } }
     }
@@ -46,6 +46,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep a local test install alongside the signed distribution app.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

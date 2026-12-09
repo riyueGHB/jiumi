@@ -51,7 +51,7 @@ object NetworkPackets {
                 var lengths = 0L
                 while (bundle.next()) when (bundle.field) {
                     2 -> if (bundle.isMessage) context = readEvent(bundle.child())
-                    4 -> if (bundle.isMessage) lengths = bundle.sumPacked() else lengths += bundle.value
+                    4 -> if (bundle.isMessage) lengths += bundle.sumPacked() else lengths += bundle.value
                     7 -> total = bundle.value
                 }
                 // Interned contexts (field 1) are disabled in the trace config, so none are expected.

@@ -110,13 +110,27 @@ class MonitorController(
     ) {
         val running: Boolean get() = session.end == null
     }
-    enum class Problem(val isShizuku: Boolean = false, val isShizukuReadiness: Boolean = false) {
-        CONNECT, START, START_COMMAND, START_NO_REPLY, STOP, STOP_PARTIAL, ENDED_UNCONFIRMED,
-        SHIZUKU_CONNECTION(isShizuku = true, isShizukuReadiness = true),
-        SHIZUKU_AUTHORIZATION(isShizuku = true, isShizukuReadiness = true),
-        SHIZUKU_UNSUPPORTED(isShizuku = true, isShizukuReadiness = true),
-        SHIZUKU_SERVICE(isShizuku = true), SHIZUKU_SHELL(isShizuku = true),
-        NETWORK_UNAVAILABLE, NETWORK_AUTHORIZATION, NETWORK_IDENTITY, NETWORK_KEY
+    enum class Problem(
+        @androidx.annotation.StringRes val messageRes: Int,
+        val isShizuku: Boolean = false,
+        val isShizukuReadiness: Boolean = false
+    ) {
+        CONNECT(R.string.error_connect),
+        START(R.string.error_service_start),
+        START_COMMAND(R.string.error_probe_start_command),
+        START_NO_REPLY(R.string.error_probe_start_no_reply),
+        STOP(R.string.error_service_stop),
+        STOP_PARTIAL(R.string.error_service_stop_partial),
+        ENDED_UNCONFIRMED(R.string.error_service_ended_unconfirmed),
+        SHIZUKU_CONNECTION(R.string.error_shizuku_connection, isShizuku = true, isShizukuReadiness = true),
+        SHIZUKU_AUTHORIZATION(R.string.error_shizuku_authorization, isShizuku = true, isShizukuReadiness = true),
+        SHIZUKU_UNSUPPORTED(R.string.error_shizuku_unsupported, isShizuku = true, isShizukuReadiness = true),
+        SHIZUKU_SERVICE(R.string.error_shizuku_service, isShizuku = true),
+        SHIZUKU_SHELL(R.string.error_shizuku_shell, isShizuku = true),
+        NETWORK_UNAVAILABLE(R.string.network_adb_unavailable),
+        NETWORK_AUTHORIZATION(R.string.network_adb_authorization_needed),
+        NETWORK_IDENTITY(R.string.network_adb_wrong_identity),
+        NETWORK_KEY(R.string.network_adb_key_unavailable)
     }
 
     data class UiState(
@@ -131,7 +145,6 @@ class MonitorController(
         val footprint: Footprint? = null,
         val range: Range = Range.SESSION,
         val ledger: Report? = null,
-        val callTracing: Boolean = true,
         /** The session the report covers, or the latest one when the report covers all of them. */
         val session: SessionView? = null,
         val spoolLimitMb: Int = DEFAULT_SPOOL_MB,
@@ -186,7 +199,6 @@ class MonitorController(
         val footprint: Footprint? = null,
         val range: Range = Range.SESSION,
         val ledger: Report? = null,
-        val callTracing: Boolean = true,
         val selected: Long? = null,
         val session: SessionView? = null,
         val spoolLimitMb: Int = DEFAULT_SPOOL_MB,
@@ -258,8 +270,6 @@ class MonitorController(
     private var sentConfig: String? = null
 
     private val local = MutableStateFlow(Local(
-        // Call tracing is always on: most kinds of data (device IDs, clipboard, the app list) are seen only by it.
-        callTracing = true,
         spoolLimitMb = settings.getInt(KEY_SPOOL_MB, DEFAULT_SPOOL_MB),
         allowRemovePreinstalled = settings.getBoolean(KEY_ALLOW_REMOVE, false),
         expertMode = settings.getBoolean(KEY_EXPERT, false),
@@ -301,7 +311,10 @@ class MonitorController(
                          val installedAt: Long? = null,
                          val stateChangedAt: Long? = null)
 
-    suspend fun managed(pkg: String): Managed? = withContext(Dispatchers.IO) { managedNow(pkg) }
+    suspend fun managed(pkg: String): Managed? = withContext(Dispatchers.IO) {
+        if (shellListStale()) shellCatalog(onlyIfStale = true)
+        managedNow(pkg)
+    }
 
     private fun managedNow(pkg: String): Managed? {
         val backup = backups.get(pkg)
@@ -324,7 +337,7 @@ class MonitorController(
     /** The current user's packages and backups, along with the device's system modules. */
     suspend fun listedApps(fresh: Boolean = false): List<ListedApp> = withContext(Dispatchers.IO) {
         val saved = backups.list().associateBy { it.pkg }
-        val catalog = if (fresh) shellCatalog() else keptShellCatalog()
+        val catalog = catalogForApps(if (fresh) shellCatalog(onlyIfStale = true) else keptShellCatalog())
         if (fresh) scope.launch(Dispatchers.IO) { checkFreezes() }
         val changes = Freezes.standings(store.userActions(0, Long.MAX_VALUE))
         val present = packageFacts.all(catalog.packages).mapNotNull { listedApp(it, changes[it.pkg]) }
@@ -366,6 +379,14 @@ class MonitorController(
         }
     }
 
+    /** Apps kept out of domain recording only; see [MonitoringPreferences.domainBypass]. */
+    val domainBypass get() = monitoring.domainBypass
+
+    suspend fun setDomainBypass(pkg: String, bypass: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!Management.isCatalogPackage(pkg) || pkg == context.packageName) return@withContext false
+        monitoring.setDomainBypass(pkg, bypass).also { if (it) DomainVpnService.refresh(context) }
+    }
+
     fun refreshMonitoringPackages() {
         if (monitoringExclusions.value.active.isEmpty()) return
         scope.launch(Dispatchers.IO) {
@@ -386,6 +407,7 @@ class MonitorController(
     private fun saveMonitoringExclusions(next: com.ybblab.jiumi.probe.MonitoringExclusions): Boolean {
         if (next === monitoringExclusions.value) return true
         if (!monitoring.save(next)) return false
+        usage.clearCache()
         builder.clearGroupCache()
         local.update { it.copy(ledger = null) }
         MonitorNotice.cancelAlerts(context)
@@ -422,10 +444,66 @@ class MonitorController(
      */
     private val shellCatalogFile = AtomicFile(java.io.File(context.filesDir, SHELL_PACKAGES_FILE))
     private val shellCatalogRefresh = Any()
+    @Volatile private var cachedShellCatalog: ShellCatalog? = null
+    private val packageChanges = java.util.concurrent.atomic.AtomicLong()
+    private val removedFromUser = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var lastCatalogChange = 0L
+    private val _appsVersion = MutableStateFlow(0)
+    /** Incremented when package inventory, backups, or freeze state changes; decouples Apps UI from report ticks. */
+    val appsVersion: StateFlow<Int> = _appsVersion.asStateFlow()
+
+    fun onPackageChanged(pkg: String, action: String) {
+        when (action) {
+            android.content.Intent.ACTION_PACKAGE_ADDED -> removedFromUser.remove(pkg)
+            android.content.Intent.ACTION_PACKAGE_REMOVED -> removedFromUser.add(pkg)
+        }
+        invalidateAppInventory()
+    }
+
+    private fun invalidateAppInventory() {
+        packageChanges.incrementAndGet()
+        _appsVersion.update { it + 1 }
+    }
+
+    private fun catalogForApps(catalog: ShellCatalog): ShellCatalog = if (removedFromUser.isEmpty()) catalog else
+        catalog.copy(packages = catalog.packages.map { pkg ->
+            if (pkg.pkg in removedFromUser) pkg.copy(installed = false) else pkg
+        })
 
     private fun shellPackages(): List<ShellPackage> = shellCatalog().packages
 
-    private fun shellCatalog(): ShellCatalog = synchronized(shellCatalogRefresh) {
+    /** Reads a fresh, complete package list from the running monitor without falling back to stale cache. */
+    private fun freshShellPackages(): List<ShellPackage>? = synchronized(shellCatalogRefresh) {
+        val service = probe.service.value ?: return@synchronized null
+        val change = packageChanges.get()
+        val cached = shellCatalogJson()
+        runCatching {
+            val fresh = JSONObject(service.listPackages())
+            if (!fresh.optBoolean("packagesComplete")) return@synchronized null
+            val json = ShellCatalog.retainCompleteSections(fresh, cached)
+            val parsed = ShellCatalog.parse(json)
+            if (parsed.packages.isEmpty()) return@synchronized null
+            synchronized(shellCatalogFile) {
+                val out = shellCatalogFile.startWrite()
+                try {
+                    out.write(json.toString().encodeToByteArray())
+                    shellCatalogFile.finishWrite(out)
+                } catch (error: Exception) {
+                    shellCatalogFile.failWrite(out)
+                    throw error
+                }
+            }
+            cachedShellCatalog = parsed
+            indexPackages(parsed)
+            shellReadAt = android.os.SystemClock.elapsedRealtime()
+            lastCatalogChange = change
+            parsed.packages
+        }.getOrNull()
+    }
+
+    private fun shellCatalog(onlyIfStale: Boolean = false): ShellCatalog = synchronized(shellCatalogRefresh) {
+        val change = packageChanges.get()
+        if (onlyIfStale && !shellListStale(change)) return@synchronized keptShellCatalog()
         val cached = shellCatalogJson()
         probe.service.value?.let { service ->
             runCatching {
@@ -442,13 +520,16 @@ class MonitorController(
                             throw error
                         }
                     }
+                    cachedShellCatalog = parsed
                     if (json.optBoolean("packagesComplete")) indexPackages(parsed)
                     shellReadAt = android.os.SystemClock.elapsedRealtime()
+                    lastCatalogChange = change
+                    _appsVersion.update { it + 1 }
                     return@synchronized parsed
                 }
             }
         }
-        cached?.let { runCatching { ShellCatalog.parse(it) }.getOrNull() } ?: ShellCatalog()
+        cached?.let { runCatching { ShellCatalog.parse(it) }.getOrNull() }?.also { cachedShellCatalog = it } ?: ShellCatalog()
     }
 
     private fun indexPackages(catalog: ShellCatalog) {
@@ -462,17 +543,22 @@ class MonitorController(
      * Whether the Apps tab should ask the running monitor again. Its list costs a few shell commands,
      * so it is read once a minute at most, and after every change made here.
      */
-    fun shellListStale(): Boolean = probe.service.value != null &&
-        (shellReadAt == 0L || android.os.SystemClock.elapsedRealtime() - shellReadAt > SHELL_LIST_MAX_AGE_MS)
+    fun shellListStale(): Boolean = shellListStale(packageChanges.get())
+
+    private fun shellListStale(change: Long): Boolean = probe.service.value != null &&
+        (lastCatalogChange != change || shellReadAt == 0L ||
+            android.os.SystemClock.elapsedRealtime() - shellReadAt > SHELL_LIST_MAX_AGE_MS)
 
     private fun shellCatalogJson(): JSONObject? = synchronized(shellCatalogFile) {
         runCatching { JSONObject(shellCatalogFile.readFully().decodeToString()) }.getOrNull()
     }
 
-    private fun keptShellCatalog(): ShellCatalog =
-        runCatching { shellCatalogJson()?.let(ShellCatalog::parse) }.getOrNull() ?: ShellCatalog()
+    private fun keptShellCatalog(): ShellCatalog = cachedShellCatalog
+        ?: runCatching { shellCatalogJson()?.let(ShellCatalog::parse) }.getOrNull()
+            ?.also { cachedShellCatalog = it }
+        ?: ShellCatalog()
 
-    private fun keptShellPackages(): List<ShellPackage> = keptShellCatalog().packages
+    private fun keptShellPackages(): List<ShellPackage> = catalogForApps(keptShellCatalog()).packages
 
     fun backupIcon(pkg: String): android.graphics.Bitmap? = backups.icon(pkg)
 
@@ -516,6 +602,7 @@ class MonitorController(
             }
             if (ok) store.insertUserAction(JiumiStore.UserAction(System.currentTimeMillis(), m.facts?.uid ?: m.backup?.uid ?: -1, pkg, action.id))
             if (ok || status == ManageStatus.UNVERIFIED) runCatching { shellPackages() }
+            _appsVersion.update { it + 1 }
             refresh()
             if (!ok) return@withLock ManageResult(status, asRoot = response?.optBoolean("root") == true)
             val running = response?.opt("running") as? Boolean
@@ -598,8 +685,10 @@ class MonitorController(
         val found = manageLock.withLock {
             val records = store.userActions(0, Long.MAX_VALUE)
             if (Freezes.standings(records).values.none { it.first == Freezes.Standing.FROZEN }) return@withLock 0
-            // Read after the record, under the lock, so a change made here meanwhile is never taken for a lapse.
-            val lapsed = Freezes.lapsed(records, shellPackages())
+            // Read after the record, under the lock, using only a fresh complete monitor read so a stale
+            // cached catalog from before the freeze can never produce a false-positive lapse.
+            val current = freshShellPackages() ?: return@withLock 0
+            val lapsed = Freezes.lapsed(records, current)
             lapsed.forEach { p ->
                 store.insertPackageEvent(System.currentTimeMillis(), p.uid, p.pkg, JiumiStore.PackageEvent.LAPSED)
                 if (!local.value.autoRefreeze || managedNow(p.pkg)?.actions?.contains(ManageAction.DISABLE) != true) return@forEach
@@ -612,6 +701,7 @@ class MonitorController(
         }
         if (found > 0) {
             android.util.Log.i(TAG, "freezes lapsed: $found")
+            _appsVersion.update { it + 1 }
             refresh()
         }
     }
@@ -638,6 +728,236 @@ class MonitorController(
         runCatching { org.json.JSONObject(service.appAccess(pkg, key.uid, action, permission, local.value.expertMode)) }.getOrNull()
     }
 
+    /**
+     * Reads ("background") or changes how [key] may run in the background: "forceStop", "bucketRestrict",
+     * "bucketRestore", "batteryRemove", "batteryRestore". A change starts the monitor first when it is
+     * not running, as freezing does; reading does not. Null when the monitor did not answer.
+     */
+    suspend fun background(key: AppKey, action: String = "background"): JSONObject? = withContext(Dispatchers.IO) {
+        val pkg = key.pkg ?: return@withContext null
+        val service = if (action == "background") probe.service.value ?: return@withContext JSONObject().put("lock", "monitor")
+            else ensureMonitor() ?: return@withContext JSONObject().put("lock", "monitor")
+        runCatching { JSONObject(service.appAccess(pkg, key.uid, action, "", local.value.expertMode)) }.getOrNull()
+    }
+
+    /** What [pkg] is, as Android describes it; null when it is not installed. See [com.ybblab.jiumi.data.AppProfile]. */
+    suspend fun profile(pkg: String): com.ybblab.jiumi.data.AppProfile? = withContext(Dispatchers.IO) {
+        com.ybblab.jiumi.data.AppProfile.read(context.packageManager, pkg)
+    }
+
+    /** Which apps hold each special access, as the monitor reads it; null when it is not running. See IProbeService.capabilities. */
+    suspend fun capabilities(ops: Collection<String>): JSONObject? = withContext(Dispatchers.IO) {
+        val service = probe.service.value ?: return@withContext null
+        runCatching { JSONObject(service.capabilities(ops.joinToString(","))) }.getOrNull()
+    }
+
+    /** One app changed from here, with each change still in effect; see [changedApps]. */
+    data class ChangedApp(
+        val key: AppKey,
+        /** Runtime permissions turned off from here and still off. */
+        val permissions: List<String> = emptyList(),
+        /** Special access (app ops) turned off from here and still off. */
+        val ops: List<String> = emptyList(),
+        /** Put in the restricted standby bucket from here, and still in it. */
+        val bucket: Boolean = false,
+        /** Taken off the battery-optimization exemptions from here, and still off. */
+        val battery: Boolean = false,
+        /** Cut off from the network from here (the network restriction list). */
+        val network: Boolean = false,
+        /** Frozen from here and still frozen. */
+        val frozen: Boolean = false
+    ) {
+        val empty: Boolean get() = permissions.isEmpty() && ops.isEmpty() && !bucket && !battery && !network && !frozen
+    }
+
+    /** [complete] is false when the monitor was not running, so permission and background changes could not be read. */
+    data class Changes(val apps: List<ChangedApp>, val complete: Boolean)
+
+    /**
+     * Every app changed from here, each change read back: permissions, special access and background
+     * limits from the monitor, network restrictions from their list, freezes from the record and the
+     * current package state. Nothing is reported that is not still in effect.
+     */
+    suspend fun changedApps(): Changes = withContext(Dispatchers.IO) {
+        val service = probe.service.value
+        val owned = service?.let { s -> runCatching { org.json.JSONArray(s.ownedChanges()) }.getOrNull() }
+        val byPkg = LinkedHashMap<String, ChangedApp>()
+        fun strings(a: org.json.JSONArray?) = a?.let { List(it.length(), it::getString) }.orEmpty()
+        owned?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val pkg = row.optString("pkg").takeIf(Management::isPackageName) ?: continue
+                byPkg[pkg] = ChangedApp(AppKey(row.optInt("uid", -1), pkg), strings(row.optJSONArray("permissions")),
+                    strings(row.optJSONArray("ops")), row.optBoolean("bucket"), row.optBoolean("battery"))
+            }
+        }
+        networkManagement.state.value.apps.values.forEach { app ->
+            byPkg[app.pkg] = (byPkg[app.pkg] ?: ChangedApp(app.key)).copy(network = true)
+        }
+        val packages = keptShellPackages().associateBy { it.pkg }
+        Freezes.standings(store.userActions(0, Long.MAX_VALUE)).forEach { (pkg, standing) ->
+            if (standing.first != Freezes.Standing.FROZEN) return@forEach
+            val current = packages[pkg] ?: return@forEach
+            val setting = current.enabledSetting ?: return@forEach
+            if (!current.installed || !Management.isDisabled(setting)) return@forEach
+            byPkg[pkg] = (byPkg[pkg] ?: ChangedApp(AppKey(current.uid, pkg))).copy(frozen = true)
+        }
+        Changes(byPkg.values.filterNot { it.empty }, complete = owned != null)
+    }
+
+    /**
+     * Puts back everything about [change] that was changed from here, one change at a time, and says
+     * which could not be put back. Network first and unfreezing last, so the app comes back whole.
+     */
+    suspend fun restoreAll(change: ChangedApp): List<String> = withContext(Dispatchers.IO) {
+        val failed = mutableListOf<String>()
+        val key = change.key
+        val pkg = key.pkg ?: return@withContext listOf("app")
+        if (change.network) {
+            val result = networkManagement.change(key, blocked = false, expert = local.value.expertMode)
+            if (result == null || result.optBoolean("failed") || result.optString("lock").isNotEmpty()) failed += "network"
+        }
+        val needsMonitor = change.permissions.isNotEmpty() || change.ops.isNotEmpty() || change.bucket || change.battery
+        val service = if (needsMonitor) ensureMonitor() else probe.service.value
+        fun call(action: String, argument: String = ""): JSONObject? = service?.let {
+            runCatching { JSONObject(it.appAccess(pkg, key.uid, action, argument, local.value.expertMode)) }.getOrNull()
+        }
+        if (change.permissions.isNotEmpty()) {
+            val result = call("restoreAll")
+            if (result == null || (result.optJSONArray("failed")?.length() ?: 0) > 0 || result.optString("lock").isNotEmpty()) failed += "permissions"
+        }
+        change.ops.forEach { op ->
+            val result = call("opAllow", op)
+            if (result == null || (result.optJSONArray("failed")?.length() ?: 0) > 0) failed += "op:$op"
+        }
+        if (change.bucket && call("bucketRestore")?.optBoolean("failed") != false) failed += "bucket"
+        if (change.battery && call("batteryRestore")?.optBoolean("failed") != false) failed += "battery"
+        if (change.frozen) {
+            val result = manage(pkg, ManageAction.ENABLE)
+            if (result.status != ManageStatus.DONE) failed += "frozen"
+        }
+        _appsVersion.update { it + 1 }
+        refreshAccess()
+        failed
+    }
+
+    private val _access = MutableStateFlow<com.ybblab.jiumi.data.AccessSnapshot?>(null)
+
+    /**
+     * What the access pages show, kept between visits so they open at once; [refreshAccess] reads it
+     * again in the background and a change made from those pages updates its app in place.
+     */
+    val accessSnapshot: StateFlow<com.ybblab.jiumi.data.AccessSnapshot?> = _access.asStateFlow()
+    private val accessLoad = Mutex()
+    private var accessEdits = 0
+
+    /** Reads everything the access pages show again, the three sources at once, and keeps it. */
+    fun refreshAccess() {
+        scope.launch(Dispatchers.IO) {
+            accessLoad.withLock {
+                // A change made while reading would be lost to an older read: read once more then.
+                repeat(2) {
+                    val edits = synchronized(_access) { accessEdits }
+                    val snapshot = kotlinx.coroutines.coroutineScope {
+                        val packages = async { com.ybblab.jiumi.data.Capabilities.installed(context) }
+                        val reported = async { capabilities(com.ybblab.jiumi.data.Capabilities.ops) }
+                        val changes = async { changedApps() }
+                        val launchable = async {
+                            runCatching {
+                                context.packageManager.queryIntentActivities(
+                                    android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
+                                    .mapTo(HashSet()) { it.activityInfo.packageName }
+                            }.getOrDefault(emptySet<String>())
+                        }
+                        com.ybblab.jiumi.data.AccessSnapshot(packages.await().associateBy { it.packageName },
+                            accessGroups, reported.await()?.let(com.ybblab.jiumi.data.ReportedAccess::parse), changes.await(),
+                            launchable.await(), local.value.expertMode)
+                    }
+                    synchronized(_access) {
+                        if (accessEdits == edits) {
+                            _access.value = snapshot
+                            return@withLock
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val accessGroups by lazy { com.ybblab.jiumi.data.Capabilities.groupsOf(context) }
+
+    private fun editAccess(change: (com.ybblab.jiumi.data.AccessSnapshot) -> com.ybblab.jiumi.data.AccessSnapshot) =
+        synchronized(_access) {
+            accessEdits++
+            _access.value?.let { _access.value = change(it) }
+        }
+
+    /**
+     * Turns [def] on or off for [key] (only [permission] of a group, when given) and updates the kept
+     * snapshot for that app alone. Turning on gives back only what was turned off from here. True when
+     * every change was read back as made.
+     */
+    suspend fun changeCapability(def: com.ybblab.jiumi.data.CapabilityDef, key: AppKey, on: Boolean, permission: String? = null):
+        Boolean = withContext(Dispatchers.IO) {
+        val pkg = key.pkg ?: return@withContext false
+        val snapshot = _access.value ?: return@withContext false
+        fun ok(r: JSONObject?) = r != null && r.optString("lock").isEmpty() && (r.optJSONArray("failed")?.length() ?: 0) == 0 &&
+            !r.optBoolean("failed")
+        when (def.kind) {
+            com.ybblab.jiumi.data.CapabilityKind.PERMISSIONS -> {
+                val holder = snapshot.holders(def, permission)?.firstOrNull { it.key.pkg == pkg } ?: return@withContext false
+                val names = if (on) holder.ownedNames else holder.changeable
+                if (names.isEmpty()) return@withContext false
+                val result = appAccess(key, if (on) "allow" else "deny", names.joinToString(","))
+                // The system's own answer for the app, read again, is what the page shows.
+                runCatching { context.packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull()?.let { info ->
+                    val granted = com.ybblab.jiumi.data.Capabilities.granted(info) { true }.toSet()
+                    editAccess { s ->
+                        s.withPackage(info).withChange(key) { c ->
+                            val off = if (on) c.permissions.filterNot { it in granted }
+                                else (c.permissions + names.filterNot { it in granted }).distinct()
+                            c.copy(permissions = off)
+                        }
+                    }
+                }
+                ok(result)
+            }
+            com.ybblab.jiumi.data.CapabilityKind.OP -> {
+                val op = def.op ?: return@withContext false
+                val result = appAccess(key, if (on) "opAllow" else "opDeny", op)
+                val done = ok(result)
+                if (done) editAccess { s ->
+                    // Turned back on, it returns to the mode it had: allow, or the default that follows the permission.
+                    val byDefault = com.ybblab.jiumi.data.Capabilities.holdsByDefault(s.packages[pkg], op)
+                    val reported = s.reported?.let { r ->
+                        r.copy(ops = r.ops + (op to (r.ops[op].orEmpty().let { if (!on) it - pkg else if (byDefault) it else it + pkg })),
+                            opsOff = r.opsOff + (op to r.opsOff[op].orEmpty().let { if (on) it - pkg else it + pkg }))
+                    }
+                    s.copy(reported = reported).withChange(key) { c ->
+                        c.copy(ops = if (on) c.ops - op else (c.ops + op).distinct())
+                    }
+                }
+                done
+            }
+            com.ybblab.jiumi.data.CapabilityKind.NETWORK -> {
+                val done = ok(appAccess(key, if (on) "networkAllow" else "networkDeny"))
+                if (done) editAccess { s -> s.withChange(key) { c -> c.copy(network = !on) } }
+                done
+            }
+            com.ybblab.jiumi.data.CapabilityKind.BATTERY -> {
+                val done = ok(background(key, if (on) "batteryRestore" else "batteryRemove"))
+                if (done) editAccess { s ->
+                    val reported = s.reported?.let { r ->
+                        r.copy(batteryUser = r.batteryUser?.let { if (on) it + pkg else it - pkg })
+                    }
+                    s.copy(reported = reported).withChange(key) { c -> c.copy(battery = !on) }
+                }
+                done
+            }
+            else -> false
+        }
+    }
+
     /** The running monitor, started (or resumed) first when it is not; null when it would not start. */
     private suspend fun ensureMonitor(): com.ybblab.jiumi.probe.IProbeService? {
         probe.service.value?.let { return it }
@@ -651,6 +971,7 @@ class MonitorController(
     /** Throws away the backup of a deleted app; it can no longer be installed again from here. */
     suspend fun discardBackup(pkg: String) = withContext(Dispatchers.IO) {
         backups.delete(pkg)
+        _appsVersion.update { it + 1 }
         refresh()
     }
 
@@ -672,24 +993,23 @@ class MonitorController(
         else scope.launch(Dispatchers.IO) { pairing.disablePersistence() }
     }
 
-    fun setExpertMode(on: Boolean) {
-        settings.edit().putBoolean(KEY_EXPERT, on).apply()
-        local.update { it.copy(expertMode = on) }
+    private fun setBooleanPref(key: String, on: Boolean, update: Local.(Boolean) -> Local) {
+        settings.edit().putBoolean(key, on).apply()
+        local.update { it.update(on) }
     }
 
+    fun setExpertMode(on: Boolean) = setBooleanPref(KEY_EXPERT, on) { copy(expertMode = it) }
+
     fun setAutoRefreeze(on: Boolean) {
-        settings.edit().putBoolean(KEY_AUTO_REFREEZE, on).apply()
-        local.update { it.copy(autoRefreeze = on) }
+        setBooleanPref(KEY_AUTO_REFREEZE, on) { copy(autoRefreeze = it) }
         if (on) {
             freezesCheckedAt = 0L
             scope.launch(Dispatchers.IO) { checkFreezes() }
         }
     }
 
-    fun setAllowRemovePreinstalled(on: Boolean) {
-        settings.edit().putBoolean(KEY_ALLOW_REMOVE, on).apply()
-        local.update { it.copy(allowRemovePreinstalled = on) }
-    }
+    fun setAllowRemovePreinstalled(on: Boolean) =
+        setBooleanPref(KEY_ALLOW_REMOVE, on) { copy(allowRemovePreinstalled = it) }
 
     private data class Env(val method: com.ybblab.jiumi.access.AccessMethod, val trust: PairingTrustState,
                            val root: RootShell.State, val shizuku: com.ybblab.jiumi.access.ShizukuState)
@@ -759,7 +1079,7 @@ class MonitorController(
         }
         val problem = l.problem?.takeUnless { e.shizuku.ready && it.isShizukuReadiness }
         UiState(pairingState, e.trust, failure, service != null, l.busy, l.awaiting > 0 && service == null, problem, l.footprint, l.range,
-            l.ledger, l.callTracing, l.session, l.spoolLimitMb, l.window, l.spans, l.live, l.liveApps, l.activity, l.shownRange, l.allowRemovePreinstalled, l.expertMode,
+            l.ledger, l.session, l.spoolLimitMb, l.window, l.spans, l.live, l.liveApps, l.activity, l.shownRange, l.allowRemovePreinstalled, l.expertMode,
             l.autoRefreeze, l.notices, e.method, ready, e.shizuku, e.root)
     }.stateIn(scope, SharingStarted.Eagerly, UiState())
 
@@ -820,8 +1140,10 @@ class MonitorController(
         scope.launch(Dispatchers.IO) {
             synchronized(shellCatalogRefresh) {
                 val cached = shellCatalogJson()
-                if (cached?.optBoolean("packagesComplete", true) == true) {
-                    runCatching { ShellCatalog.parse(cached) }.getOrNull()?.let(::indexPackages)
+                val parsed = cached?.let { runCatching { ShellCatalog.parse(it) }.getOrNull() }
+                if (parsed != null) {
+                    cachedShellCatalog = parsed
+                    if (cached.optBoolean("packagesComplete", true)) indexPackages(parsed)
                 }
             }
             refresh()
@@ -1176,6 +1498,7 @@ class MonitorController(
     /** Updates Root or Shizuku readiness when returning from a root manager or Shizuku without restarting. */
     fun onAppResumed() {
         appVisible = true
+        invalidateAppInventory()
         refreshMonitoringPackages()
         when (access.method.value) {
             com.ybblab.jiumi.access.AccessMethod.WIRELESS, AccessMethod.NETWORK -> checkGate.onResumeWireless()
@@ -1223,12 +1546,7 @@ class MonitorController(
                 local.update { it.copy(busy = null, problem = Problem.STOP) }
                 return@launch
             }
-            val now = System.currentTimeMillis()
-            store.sessions().filter { it.end == null }.forEach { store.endSession(it.id, now) }
-            showSessionChange(opened = false)
-            showIndicator()
-            local.update { it.copy(busy = null, problem = Problem.STOP_PARTIAL.takeIf { stopped.getOrThrow() }) }
-            refresh()
+            finishSession(Problem.STOP_PARTIAL.takeIf { stopped.getOrThrow() })
             // Closing a legacy listener can restart adbd, so wait until the session is finished.
             if (probe.service.value == null) runCatching { pairing.closePendingLocalListener() }
         }
@@ -1247,13 +1565,17 @@ class MonitorController(
                 scope.launch(Dispatchers.IO) { runCatching { service.shutdown() }.onFailure { note("shutdown not accepted", it) } }
             }
             note("session ended without confirming the last records")
-            val now = System.currentTimeMillis()
-            store.sessions().filter { it.end == null }.forEach { store.endSession(it.id, now) }
-            showSessionChange(opened = false)
-            showIndicator()
-            local.update { it.copy(busy = null, problem = Problem.ENDED_UNCONFIRMED) }
-            refresh()
+            finishSession(Problem.ENDED_UNCONFIRMED)
         }
+    }
+
+    private fun finishSession(problem: Problem?) {
+        val now = System.currentTimeMillis()
+        store.sessions().filter { it.end == null }.forEach { store.endSession(it.id, now) }
+        showSessionChange(opened = false)
+        showIndicator()
+        local.update { it.copy(busy = null, problem = problem) }
+        refresh()
     }
 
     private fun Problem?.isProbeStartProblem(): Boolean =
@@ -1289,15 +1611,8 @@ class MonitorController(
             // unattended recovery has failed, and deduplicate later retries of this interruption.
             if (network && on && open != null && !running && status.busy == null && !networkInterruptionNotified &&
                 (status.problem.isNetworkProblem() || status.problem.isProbeStartProblem())) {
-                val message = when (status.problem) {
-                    Problem.NETWORK_UNAVAILABLE -> R.string.network_adb_unavailable
-                    Problem.NETWORK_AUTHORIZATION -> R.string.network_adb_authorization_needed
-                    Problem.NETWORK_IDENTITY -> R.string.network_adb_wrong_identity
-                    Problem.NETWORK_KEY -> R.string.network_adb_key_unavailable
-                    Problem.START_COMMAND -> R.string.error_probe_start_command
-                    Problem.START_NO_REPLY -> R.string.error_probe_start_no_reply
-                    else -> R.string.notification_interrupted_text
-                }
+                val message = status.problem?.takeIf { it != Problem.START }?.messageRes
+                    ?: R.string.notification_interrupted_text
                 networkInterruptionNotified = MonitorNotice.postInterrupted(context, message)
             }
         } else {
@@ -1608,7 +1923,8 @@ class MonitorController(
         scope.launch(Dispatchers.IO) { configure(service) }
     }
 
-    private fun probeConfiguration(): String = rules.monitorConfig(local.value.callTracing, local.value.spoolLimitMb,
+    // Call tracing is always on: most kinds of data (device IDs, clipboard, the app list) are seen only by it.
+    private fun probeConfiguration(): String = rules.monitorConfig(true, local.value.spoolLimitMb,
         monitoringExclusions.value.toJson())
 
     @Synchronized
@@ -1676,7 +1992,8 @@ class MonitorController(
         range: Range?,
         readme: String,
         label: (AppKey) -> String,
-        name: (prefix: String, id: String) -> String?
+        name: (prefix: String, id: String) -> String?,
+        only: AppKey? = null
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val now = System.currentTimeMillis()
@@ -1684,9 +2001,33 @@ class MonitorController(
             val sessions = store.sessions().filter { s -> s.start <= to && (s.end ?: now) >= from }
                 .map { LogExport.SessionRow(it, coverage(it, now)) }
             val pairingLog = java.io.File(context.filesDir, "logs/adb.log").takeIf { it.isFile }?.readBytes()
+            // One app's record carries what the app is, for whoever reads it; no diagnostics of the monitor.
+            val profile = only?.pkg?.let { com.ybblab.jiumi.data.AppProfile.read(context.packageManager, it) }
+            val diagnostics = if (only != null) emptyMap() else
+                listOfNotNull(pairingLog?.let { "pairing.log" to it }, "monitor.txt" to monitorDiagnostics().toByteArray()).toMap()
+            // The app's own APKs go with it, so whoever looks into it has the code as installed.
+            val apks = only?.pkg?.let { pkg -> runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.getOrNull() }?.let { info ->
+                (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty()).map { java.io.File(it) }.filter { it.canRead() }
+                    .associateBy { "app/apk/${it.name}" }
+            }.orEmpty()
+            val about = profile?.let { p ->
+                listOfNotNull(
+                    "Package" to p.pkg, "Version" to "${p.versionName ?: "-"} (${p.versionCode})",
+                    "Target SDK" to "${p.targetSdk} (min ${p.minSdk})",
+                    "Installed" to (com.ybblab.jiumi.data.Csv.time(p.installedAt) ?: "-"), "Updated" to (com.ybblab.jiumi.data.Csv.time(p.updatedAt) ?: "-"),
+                    "Signing certificate SHA-256" to p.signers.joinToString(", ").ifEmpty { "-" },
+                    p.sharedUserId?.let { "Shared user ID" to it },
+                    "Cleartext HTTP allowed" to p.cleartextTraffic.toString(), "Debuggable" to p.debuggable.toString(),
+                    "Requested permissions" to p.requestedPermissions.size.toString(),
+                    "Native libraries" to (p.nativeLibraries?.size?.toString() ?: "-"),
+                    "Components" to p.components.size.toString()
+                )
+            }.orEmpty()
             context.contentResolver.openOutputStream(uri)!!.use { out ->
-                LogExport(store, label, name).write(out, from, to, builder.report(from, to), sessions, readme,
-                    listOfNotNull(pairingLog?.let { "pairing.log" to it }, "monitor.txt" to monitorDiagnostics().toByteArray()).toMap())
+                LogExport(store, label, name, rules.activeOnlyOps).write(out, from, to, builder.report(from, to, uid = only?.uid), sessions, readme,
+                    diagnostics, only = only,
+                    extra = listOfNotNull(profile?.let { "app/profile.json" to it.toJson().toString(2).toByteArray() }).toMap(),
+                    files = apks, about = about)
             }
         }.onFailure { android.util.Log.w(TAG, "export failed", it) }.isSuccess
     }

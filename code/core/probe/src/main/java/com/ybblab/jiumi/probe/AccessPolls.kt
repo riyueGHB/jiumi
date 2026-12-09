@@ -39,9 +39,11 @@ internal class AccessPolls(
 
     private data class Key(val op: String, val uid: Int, val pkg: String?, val attr: String?)
 
+    private data class Running(val start: Long, val reported: Boolean)
+
     private val seen = HashMap<Pair<Key, Int>, Long>()
-    /** Operations AppOps marks running, and whether their start was reported. */
-    private val running = HashMap<Key, Boolean>()
+    /** Operations AppOps marks running, with their start time and whether their start was reported. */
+    private val running = HashMap<Key, Running>()
 
     /** What changed since the previous snapshot, in time order. */
     fun diff(entries: List<Entry>, now: Long): List<Event> {
@@ -50,16 +52,31 @@ internal class AccessPolls(
         for (e in entries) {
             val key = Key(e.op, e.uid, e.pkg, e.attr)
             val start = e.self.access
+            val prev = running[key]
             if (e.running) {
                 stillRunning += key
-                if (key !in running) {
+                if (prev == null) {
                     // One already running when monitoring began is not reported, as the watchers would not.
                     val reported = start > since
-                    running[key] = reported
+                    running[key] = Running(start, reported)
+                    if (reported) out += Event.Active(e.op, e.uid, e.pkg, e.attr, true, start)
+                } else if (start > prev.start) {
+                    // The earlier running session ended and a new one began between two snapshots.
+                    if (prev.reported) out += Event.Active(e.op, e.uid, e.pkg, e.attr, false, minOf(start, now))
+                    val reported = start > since
+                    running[key] = Running(start, reported)
                     if (reported) out += Event.Active(e.op, e.uid, e.pkg, e.attr, true, start)
                 }
+            } else if (prev != null) {
+                running.remove(key)
+                if (prev.reported) {
+                    val end = if (start > prev.start) minOf(start, now)
+                    else if (e.self.duration >= 0 && start > 0) minOf(start + e.self.duration, now)
+                    else now
+                    out += Event.Active(e.op, e.uid, e.pkg, e.attr, false, end)
+                }
             }
-            if (newer(key, SELF_FLAGS, ACCESS, start) && !(e.running && key in running)) {
+            if (newer(key, SELF_FLAGS, ACCESS, start) && !e.running) {
                 if (e.self.duration > 0) {
                     out += Event.Active(e.op, e.uid, e.pkg, e.attr, true, start)
                     out += Event.Active(e.op, e.uid, e.pkg, e.attr, false, start + e.self.duration)
@@ -76,16 +93,11 @@ internal class AccessPolls(
             if (newer(key, PROXIED_FLAGS, REJECT, e.proxied.reject)) {
                 out += Event.Noted(e.op, e.uid, e.pkg, e.attr, PROXIED_FLAGS, IGNORED, e.proxied.reject)
             }
-            if (!e.running && key in running) {
-                val reported = running.remove(key) == true
-                val end = if (e.self.duration >= 0 && start > 0) start + e.self.duration else now
-                if (reported) out += Event.Active(e.op, e.uid, e.pkg, e.attr, false, minOf(end, now))
-            }
         }
         // An app removed while its operation ran no longer appears; its session ends now.
         val gone = running.keys - stillRunning
         for (key in gone) {
-            if (running.remove(key) == true) out += Event.Active(key.op, key.uid, key.pkg, key.attr, false, now)
+            if (running.remove(key)?.reported == true) out += Event.Active(key.op, key.uid, key.pkg, key.attr, false, now)
         }
         // Keep the listener that registered successfully as the source for its events.
         if (!includeNoted) out.removeAll { it is Event.Noted }

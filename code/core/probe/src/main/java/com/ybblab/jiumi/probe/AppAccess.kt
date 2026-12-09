@@ -62,7 +62,7 @@ internal class AppAccess(context: Context, directory: File, private val self: St
                 return JSONObject().put("stale", true)
             }
         } else {
-            require(permission.isEmpty() || (if (ops) opList else permissionName).matches(permission))
+            require(permission.isEmpty() || (if (ops) opList else permissionList).matches(permission))
         }
         val target = target(pkg, uid, user, expert) ?: return JSONObject().put("lock", "unknown")
         if (network && permission.isNotEmpty() && target.installedAt.toString() != permission) {
@@ -73,6 +73,7 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         val result = when {
             network -> network(target, saved, action, warn)
             ops -> ops(target, saved, action, permission.split(','))
+            action in backgroundActions -> background(target, saved, action)
             else -> permissions(target, saved, action, permission)
         }
         result.put("peers", JSONArray(target.peers)).put("warn", JSONArray(warn.sorted()))
@@ -92,7 +93,7 @@ internal class AppAccess(context: Context, directory: File, private val self: St
                 val pkg = parts[2]
                 val recordedBoot = saved.optInt(key, -1)
                 if (recordedBoot < 0 || installedAt <= 0 || target(pkg, uid, user, false)?.identity != key.removePrefix("network:")) continue
-                val current = checkNotNull(firewall(pkg))
+                val current = firewall(pkg) ?: continue
                 if (recordedBoot > current.boot.toInt() || recordedBoot.toString() == current.boot && (!current.denied || !current.enabled)) continue
                 put(JSONObject().put("pkg", pkg).put("uid", uid).put("installedAt", installedAt)
                     .put("blocked", true).put("verifiedBoot", recordedBoot))
@@ -142,7 +143,8 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         val key = "permissions:${t.identity}"
         val owned = saved.optJSONObject(key) ?: JSONObject().also { saved.put(key, it) }
         val changes = when (action) {
-            "deny", "allow" -> rows.filter { it.name == name }
+            // Several names of one group may be changed in one call, comma-separated.
+            "deny", "allow" -> name.split(',').toSet().let { names -> rows.filter { it.name in names } }
             "denyAll" -> rows.filter { it.editable && it.allowed == true }
             "restoreAll" -> rows.filter { it.editable && owned.optBoolean(it.name) && it.allowed == false }
             else -> emptyList()
@@ -177,12 +179,14 @@ internal class AppAccess(context: Context, directory: File, private val self: St
             }
             write(saved)
         }
-        if (action in setOf("deny", "allow") && changes.isEmpty()) failed.put(name)
+        if (action in setOf("deny", "allow")) name.split(',').filter { n -> changes.none { it.name == n } }.forEach(failed::put)
         return JSONObject().put("lock", t.lock)
             .put("rows", JSONArray(rows.map {
                 JSONObject().put("name", it.name).put("allowed", it.allowed).put("editable", it.editable).put("role", it.role)
             }))
             .put("restore", rows.any { it.editable && it.allowed == false && owned.optBoolean(it.name) })
+            // The permissions this app turned off and that are still off: the ones it may turn back on.
+            .put("owned", JSONArray(rows.filter { it.allowed == false && owned.optBoolean(it.name) }.map { it.name }))
             .put("changed", changed).put("failed", failed)
     }
 
@@ -322,6 +326,176 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         return JSONObject().put("lock", lock).put("ops", rows).put("failed", failed)
     }
 
+    /** The app's standby bucket as the system reports it (10 active ... 45 restricted), or null. */
+    private fun bucket(t: Target): Int? =
+        command("am", "get-standby-bucket", "--user", "${t.user}", t.pkg)?.trim()?.toIntOrNull()
+
+    private fun battery(pkg: String): String? = command("dumpsys", "deviceidle", "whitelist")?.let { batteryState(it, pkg) }
+
+    private fun running(t: Target): Boolean? = runCatching {
+        val result = Shell.run(listOf("dumpsys", "activity", "processes", t.pkg), timeoutMs = 5_000)
+        if (result.exitCode == 0) PackageDump.processRunning(result.output, t.user) else null
+    }.getOrNull()
+
+    /**
+     * Reads or changes how the app may run in the background, through Android's own controls:
+     * force-stop, the standby bucket (restricted), and the user's battery-optimization exemption.
+     * What it changes is kept under "background:<identity>", so it can be put back as it was.
+     */
+    private fun background(t: Target, saved: JSONObject, action: String): JSONObject {
+        val key = "background:${t.identity}"
+        val owned = saved.optJSONObject(key) ?: JSONObject()
+        val lock = t.lock
+        var failed = false
+        if (action != "background") {
+            if (lock != null || target(t.pkg, t.uid, t.user, t.expert) != t) {
+                failed = true
+            } else when (action) {
+                "forceStop" -> {
+                    command("am", "force-stop", "--user", "${t.user}", t.pkg)
+                    failed = running(t) != false
+                }
+                "bucketRestrict" -> {
+                    val before = bucket(t)
+                    if (before == null || before < BUCKET_ACTIVE || android.os.Build.VERSION.SDK_INT < 30) failed = true
+                    else if (before < BUCKET_RESTRICTED) {
+                        owned.put("bucket", before)
+                        saved.put(key, owned)
+                        write(saved)
+                        command("am", "set-standby-bucket", "--user", "${t.user}", t.pkg, "restricted")
+                        if (bucket(t) != BUCKET_RESTRICTED) {
+                            failed = true
+                            owned.remove("bucket")
+                        }
+                    }
+                }
+                "bucketRestore" -> {
+                    val original = owned.optInt("bucket", -1)
+                    if (bucket(t) == BUCKET_RESTRICTED) {
+                        command("am", "set-standby-bucket", "--user", "${t.user}", t.pkg, bucketName(original))
+                        failed = bucket(t)?.let { it >= BUCKET_RESTRICTED } != false
+                    }
+                    if (!failed) owned.remove("bucket")
+                }
+                "batteryRemove" -> when (battery(t.pkg)) {
+                    BATTERY_USER -> {
+                        owned.put("battery", true)
+                        saved.put(key, owned)
+                        write(saved)
+                        command("cmd", "deviceidle", "whitelist", "-${t.pkg}")
+                        if (battery(t.pkg) != BATTERY_NONE) {
+                            failed = true
+                            owned.remove("battery")
+                        }
+                    }
+                    BATTERY_NONE -> Unit
+                    else -> failed = true
+                }
+                "batteryRestore" -> {
+                    if (owned.optBoolean("battery") && battery(t.pkg) == BATTERY_NONE) {
+                        command("cmd", "deviceidle", "whitelist", "+${t.pkg}")
+                        failed = battery(t.pkg) != BATTERY_USER
+                    }
+                    if (!failed) owned.remove("battery")
+                }
+            }
+            if (owned.length() == 0) saved.remove(key) else saved.put(key, owned)
+            write(saved)
+        }
+        val bucket = bucket(t)
+        val battery = battery(t.pkg)
+        return JSONObject().put("lock", lock)
+            .put("running", running(t))
+            .put("bucket", bucket)
+            .put("bucketOwned", owned.has("bucket") && bucket == BUCKET_RESTRICTED)
+            .put("restrictSupported", android.os.Build.VERSION.SDK_INT >= 30)
+            .put("battery", battery)
+            .put("batteryOwned", owned.optBoolean("battery") && battery == BATTERY_NONE)
+            .put("failed", failed)
+    }
+
+    /**
+     * Every change this app made through the monitor that is still in effect, each read back now:
+     * permissions and app ops it turned off, a restricted standby bucket, a removed battery exemption.
+     * Network rules are listed by [ownedNetworkRules]. An app installed again since is left out.
+     */
+    @Synchronized
+    fun ownedChanges(user: Int): JSONArray {
+        if (!ledger.baseFile.exists()) return JSONArray()
+        val saved = JSONObject(ledger.readFully().decodeToString())
+        val byIdentity = LinkedHashMap<String, JSONObject>()
+        for (key in saved.keys()) {
+            val kind = key.substringBefore(':')
+            if (kind !in setOf("permissions", "ops", "background")) continue
+            saved.optJSONObject(key)?.takeIf { it.length() > 0 }?.let { byIdentity.getOrPut(key.substringAfter(':')) { JSONObject() }.put(kind, it) }
+        }
+        val out = JSONArray()
+        for ((identity, kinds) in byIdentity) {
+            val parts = identity.split(':', limit = 3)
+            if (parts.size != 3) continue
+            val uid = parts[0].toIntOrNull() ?: continue
+            val pkg = parts[2]
+            val t = target(pkg, uid, user, false)?.takeIf { it.identity == identity } ?: continue
+            val row = JSONObject().put("pkg", pkg).put("uid", uid).put("installedAt", t.installedAt)
+            kinds.optJSONObject("permissions")?.let { owned ->
+                val off = grants(t)?.filter { it.allowed == false && owned.optBoolean(it.name) }?.map { it.name }.orEmpty()
+                if (off.isNotEmpty()) row.put("permissions", JSONArray(off))
+            }
+            kinds.optJSONObject("ops")?.let { owned ->
+                val off = owned.keys().asSequence().toList().filter { op -> opState(t, op)?.let { it.denied && it.pkg == "ignore" } == true }
+                if (off.isNotEmpty()) row.put("ops", JSONArray(off))
+            }
+            kinds.optJSONObject("background")?.let { owned ->
+                if (owned.has("bucket") && bucket(t) == BUCKET_RESTRICTED) row.put("bucket", true)
+                if (owned.optBoolean("battery") && battery(pkg) == BATTERY_NONE) row.put("battery", true)
+            }
+            if (row.length() > 3) out.put(row)
+        }
+        return out
+    }
+
+    /**
+     * Which apps hold each special access, as Android reports it for [user]: app ops set to allow,
+     * the battery-optimization exemptions, enabled accessibility services and notification listeners.
+     * An answer that could not be read is left out rather than reported empty.
+     */
+    fun capabilities(user: Int, ops: List<String>): JSONObject {
+        val out = JSONObject()
+        val byOp = JSONObject()
+        val offByOp = JSONObject()
+        for (op in ops) {
+            if (!opName.matches(op)) continue
+            fun query(mode: String) = command("cmd", "appops", "query-op", "--user", "$user", op, mode)
+                ?.takeUnless { it.trimStart().startsWith("Error") }?.let(::packageLines)
+            val allowed = query("allow") ?: continue
+            // Set off explicitly: the rest of the apps holding the permission behind the op have it by default.
+            val ignored = query("ignore") ?: continue
+            val denied = query("deny") ?: continue
+            val off = (ignored + denied).distinct()
+            byOp.put(op, JSONArray(allowed))
+            offByOp.put(op, JSONArray(off))
+        }
+        out.put("ops", byOp).put("opsOff", offByOp)
+        // Grants only the system may take back, so the pages can say so instead of offering a switch.
+        command("dumpsys", "package", "packages")?.let { dump ->
+            val (fixed, role) = PackageDump.lockedGrants(dump, user)
+            fun json(m: Map<String, Set<String>>) = JSONObject().apply { m.forEach { (k, v) -> put(k, JSONArray(v.sorted())) } }
+            out.put("fixed", json(fixed)).put("role", json(role))
+        }
+        command("dumpsys", "deviceidle", "whitelist")?.let { dump ->
+            val rows = dump.lines().map { it.trim().split(',') }.filter { it.size >= 2 && PACKAGE.matches(it[1]) }
+            out.put("batteryUser", JSONArray(rows.filter { it[0] == "user" }.map { it[1] }.distinct()))
+            out.put("batterySystem", JSONArray(rows.filter { it[0].startsWith("system") }.map { it[1] }.distinct()))
+        }
+        command("settings", "--user", "$user", "get", "secure", "enabled_accessibility_services")?.let {
+            out.put("accessibility", JSONArray(componentPackages(it)))
+        }
+        command("settings", "--user", "$user", "get", "secure", "enabled_notification_listeners")?.let {
+            out.put("listeners", JSONArray(componentPackages(it)))
+        }
+        return out
+    }
+
     private fun write(saved: JSONObject) {
         val output = ledger.startWrite()
         try {
@@ -351,15 +525,54 @@ internal class AppAccess(context: Context, directory: File, private val self: St
             return OpState(pkg, uid)
         }
 
+        /**
+         * Where `dumpsys deviceidle whitelist` puts [pkg]: "system" (the phone's own list, which only it
+         * may change), "user" (exempted in the battery settings) or "none". Rows read "kind,package,uid".
+         */
+        fun batteryState(dump: String, pkg: String): String {
+            val kinds = dump.lineSequence().map { it.trim().split(',') }.filter { it.size >= 2 && it[1] == pkg }.map { it[0] }.toList()
+            return when {
+                kinds.any { it.startsWith("system") } -> BATTERY_SYSTEM
+                "user" in kinds -> BATTERY_USER
+                else -> BATTERY_NONE
+            }
+        }
+
+        /** The package names an `appops query-op` answer lists, one per line. */
+        fun packageLines(output: String): List<String> =
+            output.lineSequence().map(String::trim).filter(PACKAGE::matches).distinct().toList()
+
+        /** The packages of a "pkg/class:pkg/class" component list, as secure settings keep them; "null" is none. */
+        fun componentPackages(value: String): List<String> =
+            value.trim().split(':').map { it.substringBefore('/').trim() }.filter(PACKAGE::matches).distinct()
+
+        /** The name `am set-standby-bucket` takes for a bucket recorded before restricting the app. */
+        fun bucketName(bucket: Int): String = when {
+            bucket <= 10 -> "active"
+            bucket <= 20 -> "working_set"
+            bucket <= 30 -> "frequent"
+            bucket <= 40 -> "rare"
+            else -> "active"
+        }
+
+        const val BUCKET_ACTIVE = 10
+        const val BUCKET_RESTRICTED = 45
+        const val BATTERY_SYSTEM = "system"
+        const val BATTERY_USER = "user"
+        const val BATTERY_NONE = "none"
         private const val USER_RANGE = 100_000
+        private val backgroundActions = setOf("background", "forceStop", "bucketRestrict", "bucketRestore", "batteryRemove",
+            "batteryRestore")
         private val actions = setOf("permissions", "allow", "deny", "denyAll", "restoreAll", "network", "networkAllow", "networkDeny",
-            "ops", "opAllow", "opDeny")
+            "ops", "opAllow", "opDeny") + backgroundActions
+        private val PACKAGE = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+""")
+        private val opName = Regex("""[A-Z0-9_]+""")
         private val opRow = Regex("""(Uid mode: )?([A-Z0-9_]+): ([a-z]+)\b.*""")
         private val opList = Regex("""[A-Z0-9_]+(?:,[A-Z0-9_]+)*""")
         private val deniedModes = setOf("ignore", "deny", "errored")
         private val packageRow = Regex("""package:([A-Za-z0-9_.]+)\s+uid:(\d+)""")
         private val userList = Regex("""UserInfo\{(\d+):[^}]*\}(?:\s+running)?""")
-        private val permissionName = Regex("""[A-Za-z0-9_.]+""")
+        private val permissionList = Regex("""[A-Za-z0-9_.]+(?:,[A-Za-z0-9_.]+)*""")
         private val firewallRow = Regex("""(\d+) ((?:[A-Z0-9_]+_MATCH)(?: [A-Z0-9_]+_MATCH)*)""")
     }
 }

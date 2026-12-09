@@ -27,11 +27,15 @@ class DomainNames(lookups: List<JiumiStore.Lookup>) {
             val middle = (low + high) ushr 1
             if (matches[middle].end <= connectedAt) low = middle + 1 else high = middle
         }
+        // A folded row has no time per IP. Only its end proves that all its answers have been observed.
         val latest = matches.getOrNull(low - 1) ?: return null
         if (connectedAt - latest.end > LOOKBACK_MS) return null
-        // Several answers at the same observed time give no way to decide between their names.
-        val tied = matches.subList(0, low - 1).asReversed().takeWhile { it.end == latest.end }
-        return latest.domain.takeIf { tied.all { it.domain == latest.domain } }
+        for (i in low - 2 downTo 0) {
+            val candidate = matches[i]
+            if (candidate.end != latest.end) break
+            if (candidate.domain != latest.domain) return null
+        }
+        return latest.domain
     }
 
     companion object {
@@ -54,12 +58,58 @@ class DomainNames(lookups: List<JiumiStore.Lookup>) {
         private const val MAX_SPELLINGS = 50_000
 
         private fun spell(addr: String): String? {
-            val literal = if (':' in addr) addr.all { it in "0123456789abcdefABCDEF:." }
-                else addr.count { it == '.' } == 3 && addr.split('.').all { part ->
-                    part.isNotEmpty() && part.all { it in '0'..'9' } && part.toIntOrNull() in 0..255
-                }
-            if (!literal) return null
+            if (!isLiteralAddress(addr)) return null
             return runCatching { InetAddress.getByName(addr).hostAddress }.getOrNull()
+        }
+
+        private fun isLiteralAddress(addr: String): Boolean {
+            if (addr.isEmpty()) return false
+            if (':' !in addr) {
+                var parts = 0
+                var start = 0
+                while (start <= addr.length) {
+                    val dot = addr.indexOf('.', start).let { if (it < 0) addr.length else it }
+                    val len = dot - start
+                    if (len !in 1..3) return false
+                    var v = 0
+                    for (i in start until dot) {
+                        val c = addr[i]
+                        if (c !in '0'..'9') return false
+                        v = v * 10 + (c - '0')
+                    }
+                    if (v > 255) return false
+                    parts++
+                    if (dot == addr.length) break
+                    start = dot + 1
+                }
+                return parts == 4
+            }
+            // Reject strings like "1:2" that InetAddress.getByName would pass to DNS resolution.
+            var colons = 0
+            var doubleColons = 0
+            var groupDigits = 0
+            for (i in addr.indices) {
+                when (val c = addr[i]) {
+                    ':' -> {
+                        colons++
+                        if (i > 0 && addr[i - 1] == ':') {
+                            doubleColons++
+                            if (doubleColons > 1) return false
+                        }
+                        groupDigits = 0
+                    }
+                    '.' -> {
+                        val lastColon = addr.lastIndexOf(':')
+                        return colons >= 2 && isLiteralAddress(addr.substring(lastColon + 1))
+                    }
+                    in '0'..'9', in 'a'..'f', in 'A'..'F' -> {
+                        groupDigits++
+                        if (groupDigits > 4) return false
+                    }
+                    else -> return false
+                }
+            }
+            return colons in 2..7 && (doubleColons == 1 || colons == 7)
         }
 
         /** Lookups this far before a window still name addresses inside it: answers are cached a while. */

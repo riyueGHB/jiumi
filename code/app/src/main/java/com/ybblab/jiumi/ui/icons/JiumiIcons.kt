@@ -28,32 +28,12 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: plus.
-    val Add: ImageVector by lazy {
-        outlineIcon("Add",
-            "M5 12h14",
-            "M12 5v14",
-        )
-    }
-
     // Lucide: download.
     val Download: ImageVector by lazy {
         outlineIcon("Download",
             "M12 15V3",
             "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
             "m7 10 5 5 5-5",
-        )
-    }
-
-    // Lucide: alarm-clock.
-    val Alarm: ImageVector by lazy {
-        outlineIcon("Alarm",
-            "M4,13a8,8 0 1,0 16,0a8,8 0 1,0 -16,0Z",
-            "M12 9v4l2 2",
-            "M5 3 2 6",
-            "m22 6-3-3",
-            "M6.38 18.7 4 21",
-            "M17.64 18.67 20 21",
         )
     }
 
@@ -66,40 +46,10 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: battery-charging.
-    val BatteryCharging: ImageVector by lazy {
-        outlineIcon("BatteryCharging",
-            "m11 7-3 5h4l-3 5",
-            "M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935",
-            "M22 14v-4",
-            "M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936",
-        )
-    }
-
-    // Lucide: battery.
-    val Battery: ImageVector by lazy {
-        outlineIcon("Battery",
-            "M 22 14 L 22 10",
-            "M4,6H16Q18,6 18,8V16Q18,18 16,18H4Q2,18 2,16V8Q2,6 4,6Z",
-        )
-    }
-
     // Lucide: zap.
     val Bolt: ImageVector by lazy {
         outlineIcon("Bolt",
             "M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z",
-        )
-    }
-
-    // Lucide: bot.
-    val Bot: ImageVector by lazy {
-        outlineIcon("Bot",
-            "M12 8V4H8",
-            "M6,8H18Q20,8 20,10V18Q20,20 18,20H6Q4,20 4,18V10Q4,8 6,8Z",
-            "M2 14h2",
-            "M20 14h2",
-            "M15 13v2",
-            "M9 13v2",
         )
     }
 
@@ -123,14 +73,6 @@ internal object JiumiIcons {
     val Check: ImageVector by lazy {
         outlineIcon("Check",
             "M20 6 9 17l-5-5",
-        )
-    }
-
-    // Lucide: circle-check.
-    val CheckCircle: ImageVector by lazy {
-        outlineIcon("CheckCircle",
-            "M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z",
-            "m16 9-5.5 5.5L8 12",
         )
     }
 
@@ -160,20 +102,6 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: chevron-up.
-    val ChevronUp: ImageVector by lazy {
-        outlineIcon("ChevronUp",
-            "m18 15-6-6-6 6",
-        )
-    }
-
-    // Lucide: circle.
-    val Circle: ImageVector by lazy {
-        outlineIcon("Circle",
-            "M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z",
-        )
-    }
-
     // Lucide: x.
     val Close: ImageVector by lazy {
         outlineIcon("Close",
@@ -192,30 +120,11 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: layout-grid.
-    val Tiles: ImageVector by lazy {
-        outlineIcon("Tiles",
-            "M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
-            "M15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
-            "M15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z",
-            "M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z",
-        )
-    }
-
     // Lucide: rows-2.
     val SplitScreen: ImageVector by lazy {
         outlineIcon("SplitScreen",
             "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
             "M3 12h18",
-        )
-    }
-
-    // Lucide: cloud-off.
-    val CloudOff: ImageVector by lazy {
-        outlineIcon("CloudOff",
-            "M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057",
-            "M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78",
-            "m2 2 20 20",
         )
     }
 
@@ -261,16 +170,6 @@ internal object JiumiIcons {
         outlineIcon("Eye",
             "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0",
             "M9,12a3,3 0 1,0 6,0a3,3 0 1,0 -6,0Z",
-        )
-    }
-
-    // Lucide: eye-off.
-    val EyeOff: ImageVector by lazy {
-        outlineIcon("EyeOff",
-            "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49",
-            "M14.084 14.158a3 3 0 0 1-4.242-4.242",
-            "M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143",
-            "m2 2 20 20",
         )
     }
 
@@ -357,24 +256,6 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: ellipsis.
-    val MoreHorizontal: ImageVector by lazy {
-        outlineIcon("MoreHorizontal",
-            "M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-            "M18,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-            "M4,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-        )
-    }
-
-    // Lucide: ellipsis-vertical.
-    val MoreVertical: ImageVector by lazy {
-        outlineIcon("MoreVertical",
-            "M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-            "M11,5a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-            "M11,19a1,1 0 1,0 2,0a1,1 0 1,0 -2,0Z",
-        )
-    }
-
     // Lucide: network.
     val Network: ImageVector by lazy {
         outlineIcon("Network",
@@ -447,14 +328,6 @@ internal object JiumiIcons {
         )
     }
 
-    // Lucide: pencil.
-    val Pencil: ImageVector by lazy {
-        outlineIcon("Pencil",
-            "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
-            "m15 5 4 4",
-        )
-    }
-
     // Lucide: play.
     val Play: ImageVector by lazy {
         outlineIcon("Play",
@@ -511,14 +384,6 @@ internal object JiumiIcons {
         )
     }
 
-    // Droidance: one concave four-point star with a small glint, sized to the 24-unit outline set.
-    val Sparkles: ImageVector by lazy {
-        outlineIcon("Sparkles",
-            "M10 5C10.6 10.4 12.6 12.4 18 13C12.6 13.6 10.6 15.6 10 21C9.4 15.6 7.4 13.6 2 13C7.4 12.4 9.4 10.4 10 5Z",
-            "M18.5 2.5C18.75 4.75 19.25 5.25 21.5 5.5C19.25 5.75 18.75 6.25 18.5 8.5C18.25 6.25 17.75 5.75 15.5 5.5C17.75 5.25 18.25 4.75 18.5 2.5Z",
-        )
-    }
-
     // Lucide: database.
     val Storage: ImageVector by lazy {
         outlineIcon("Storage",
@@ -526,24 +391,6 @@ internal object JiumiIcons {
             "M3 5V19A9 3 0 0 0 21 19V5",
             "M3 12A9 3 0 0 0 21 12",
         )
-    }
-
-    // ChatGPT queued-message steering arrow (21-unit canvas).
-    val Steer: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Steer",
-            defaultWidth = 21.dp,
-            defaultHeight = 21.dp,
-            viewportWidth = 21f,
-            viewportHeight = 21f
-        ).apply {
-            addPath(
-                pathData = PathParser().parsePathString(
-                    "M13.1293 7.34753C13.3565 7.12027 13.7081 7.09207 13.9662 7.26257L14.0707 7.34753L18.0707 11.3475C18.3304 11.6072 18.3304 12.0292 18.0707 12.2889L14.0707 16.2889C13.811 16.5486 13.389 16.5486 13.1293 16.2889C12.8696 16.0292 12.8696 15.6072 13.1293 15.3475L15.9935 12.4833H6.59998C4.57585 12.4833 2.93494 10.8424 2.93494 8.81824V5.31824C2.93494 4.95097 3.23271 4.6532 3.59998 4.6532C3.96724 4.6532 4.26501 4.95097 4.26501 5.31824V8.81824C4.26501 10.1078 5.31039 11.1532 6.59998 11.1532H15.9935L13.1293 8.28894L13.0443 8.18445C12.8738 7.92632 12.902 7.5748 13.1293 7.34753Z"
-                ).toNodes(),
-                fill = SolidColor(Color.Black)
-            )
-        }.build()
     }
 
     // Lucide: snowflake.
@@ -600,18 +447,6 @@ internal object JiumiIcons {
         )
     }
 
-    val WifiOff: ImageVector by lazy {
-        outlineIcon("WifiOff",
-            "M2 2l20 20",
-            "M12 20h.01",
-            "M2 8.82a15 15 0 0 1 4-2.4",
-            "M10.6 5.1A15 15 0 0 1 22 8.82",
-            "M5 12.859a10 10 0 0 1 4-2.2",
-            "M14.8 10.5a10 10 0 0 1 4.2 2.36",
-            "M8.5 16.429a5 5 0 0 1 7 0",
-        )
-    }
-
     // Lucide: wifi.
     val Wifi: ImageVector by lazy {
         outlineIcon("Wifi",
@@ -644,6 +479,14 @@ internal object JiumiIcons {
         outlineIcon("Clipboard",
             "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z",
             "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
+        )
+    }
+
+    // Lucide: copy.
+    val Copy: ImageVector by lazy {
+        outlineIcon("Copy",
+            "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z",
+            "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
         )
     }
 

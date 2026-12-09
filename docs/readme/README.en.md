@@ -53,7 +53,7 @@ See what apps do in the foreground and background, then decide to keep, restrict
 | --- | --- |
 | Monitoring allowlist | Choose apps not to monitor under Settings › Monitoring › Monitoring allowlist. Jiumi makes no new records for them and hides saved ones. Removing an app shows its records again. Activity while excluded is never backfilled. |
 | Notifications | While monitoring, a notification shows how long it has run, with a stop button; turn it off in Settings › Notifications. With Show summary on, it shows the session’s **accesses and how many were in the background**, naming no app. With Attention alerts on, you are notified when an app newly raises an item that needs attention, once per app and item in a session. |
-| Log export | In Settings › Logs › Export logs, save records for a selected time range as a ZIP containing CSV files. |
+| Log export | In Settings › Logs › Export logs, save records for a selected time range as a ZIP containing CSV files and an analysis summary. From an app’s details, export its records, profile and APKs separately. |
 
 ## Manage apps
 
@@ -67,7 +67,9 @@ Apps are grouped by source. Open an app's details to review its activity and dec
 
 | Action | What happens |
 | --- | --- |
-| Permissions | Turn permissions off or on one at a time under Permissions in the app's details. Manageable permissions turns them all off at once; turning it back on restores only the permissions Jiumi turned off. Permissions the system locks are shown as read only. |
+| Permissions | Use the Permissions tab to review apps by access and manage supported permissions, or turn permissions off or on in an app's details. Manageable permissions turns them all off at once; turning it back on restores only the permissions Jiumi turned off. Permissions the system locks are shown as read only. |
+| Background limits | Adjust an app’s standby bucket and battery optimization exemption in its details. Undo changes still in effect under Permissions › Changed apps. |
+| App profile | View read-only version, installation, signing and app component information. |
 | Network access | On supported devices, block or restore network access for a single app with Android's own firewall, without using the VPN slot. The switch is locked with a reason when the app shares a UID with other apps, the rule was set by another tool, or Jiumi cannot confirm that only this app is affected. |
 | Disable or enable | Disabling applies to the current user and keeps the app and its data. Enable it again under Apps › Disabled. Disabled apps carry a snowflake badge. |
 | Re-enabled | When Jiumi finds an app it disabled has been enabled again, it marks the app Re-enabled in the list and its details. The timeline records when Jiumi detected the change. Turn on Settings › App management › Disable again when re-enabled to have Jiumi disable it again. |
@@ -104,7 +106,7 @@ All four run the monitor as the shell user. Only root, or Shizuku started with r
 
 > **Network debugging safety:** Jiumi connects only to the phone’s own address and never opens a port for you. A port opened with `adb tcpip` or similar is usually reachable by other devices on the same network. Use it only on networks you trust, never allow a debugging request you don’t recognize, and close the port when you don’t need it.
 
-**Optional domain recording** uses a local VPN to receive DNS queries and forward them unchanged to the current network's DNS servers. Other traffic goes directly to its destination. Domain recording occupies the system VPN slot, and queries using an app's own encrypted DNS or a named Private DNS provider may bypass it.
+**Optional domain recording** uses a local VPN to receive DNS queries and forward them unchanged to the current network's DNS servers. Other traffic goes directly to its destination. A separate bypass list excludes selected apps from domain recording. Recording pauses while another VPN is active and resumes afterward. Domain recording occupies the system VPN slot, and queries using an app's own encrypted DNS or a named Private DNS provider may bypass it.
 
 ## Download and start monitoring
 

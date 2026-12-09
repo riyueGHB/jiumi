@@ -32,21 +32,26 @@ object Coverage {
         var partialTrace = false
         val spans = ArrayList<LongRange>()
         fun run(from: Long, to: Long) {
+            if (to <= from) return
             covered += to - from
             val joined = spans.lastOrNull()
             if (joined != null && joined.last == from) spans[spans.lastIndex] = joined.first..to else spans += from..to
         }
-        for (e in events.sortedBy { it.t }) {
+        val ordered = events.sortedWith(compareBy<JiumiStore.MonitorEvent>({ it.t }, { stateOrder(it.state) }))
+        for (e in ordered) {
             if (e.t > until) continue
             // The monitor usually starts just before the session opens: it was running at the start.
             if (e.t < start) {
-                if (start - e.t <= MAX_GAP_MS && e.state != "lost") { last = start; stopped = e.state == "stop" }
+                if (start - e.t <= MAX_GAP_MS && e.state != "lost") {
+                    if (e.state == "stop") { last = null; stopped = false }
+                    else { last = start; stopped = false }
+                }
                 continue
             }
             if (e.state == "lost") { lost += e.reason?.toLongOrNull() ?: 0L; continue }
             val previous = last
             when {
-                previous == null -> if (e.t - start <= MAX_GAP_MS) run(start, e.t)
+                previous == null -> if (e.state != "start" && e.t - start <= MAX_GAP_MS) run(start, e.t)
                 e.state == "start" -> interruptions++
                 stopped -> interruptions++
                 e.t - previous <= MAX_GAP_MS -> run(previous, e.t)
@@ -58,7 +63,15 @@ object Coverage {
         }
         // Still running: the time since the last note counts while it is recent.
         val tail = last
-        if (end == null && tail != null && !stopped && now - tail <= MAX_GAP_MS) run(tail, now)
+        if (end == null && tail != null && !stopped && now >= tail && now - tail <= MAX_GAP_MS) run(tail, now)
         return Result(covered, interruptions, lost, last, partialTrace, spans)
+    }
+
+    private fun stateOrder(state: String): Int = when (state) {
+        "start" -> 0
+        "alive" -> 1
+        "lost" -> 2
+        "stop" -> 3
+        else -> 4
     }
 }

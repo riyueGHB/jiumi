@@ -128,7 +128,8 @@ object DnsPacket {
             val next = readName(query, at)?.second ?: return standard
             if (next + 10 > query.size) return standard
             if (i >= nonAdditional && u16(query, next) == 41) {
-                return u16(query, next + 2).coerceIn(standard, mtu - IP_HEADER - UDP_HEADER)
+                val max = mtu - IP_HEADER - UDP_HEADER
+                return if (max <= standard) standard else u16(query, next + 2).coerceIn(standard, max)
             }
             at = next + 10 + u16(query, next + 8)
             if (at > query.size) return standard
@@ -138,6 +139,7 @@ object DnsPacket {
 
     /** A resolver failure or truncation response containing only the original questions. */
     fun errorReply(query: ByteArray, rcode: Int, truncated: Boolean = false): ByteArray {
+        if (query.size < DNS_HEADER) return query.copyOf()
         var end = DNS_HEADER
         var questions = u16(query, 4)
         for (i in 0 until questions) {

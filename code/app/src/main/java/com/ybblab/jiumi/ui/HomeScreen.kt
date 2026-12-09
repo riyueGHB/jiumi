@@ -429,11 +429,12 @@ private enum class HomeView(val label: Int) {
  * What Android refused gave the app nothing, so it is marked on its row, not filtered for.
  */
 internal enum class TimelineFilter(val label: Int) {
-    ALL(R.string.filter_all), BACKGROUND(R.string.filter_background);
+    ALL(R.string.filter_all), BACKGROUND(R.string.filter_background), LAUNCH(R.string.filter_launch);
 
     fun matches(item: TimelineItem): Boolean = when (this) {
         ALL -> true
         BACKGROUND -> (netView(item) ?: headOf(item)).let { isUnattended(it) || (it as? TimelineItem.NetItem)?.sentInBackground == true }
+        LAUNCH -> headOf(item) is TimelineItem.ProcessItem
     }
 }
 
@@ -923,26 +924,7 @@ fun statusMessage(state: MonitorController.UiState): String? {
 }
 
 @Composable
-private fun problemText(problem: Problem): String = stringResource(
-    when (problem) {
-        Problem.CONNECT -> R.string.error_connect
-        Problem.START -> R.string.error_service_start
-        Problem.START_COMMAND -> R.string.error_probe_start_command
-        Problem.START_NO_REPLY -> R.string.error_probe_start_no_reply
-        Problem.STOP -> R.string.error_service_stop
-        Problem.STOP_PARTIAL -> R.string.error_service_stop_partial
-        Problem.ENDED_UNCONFIRMED -> R.string.error_service_ended_unconfirmed
-        Problem.SHIZUKU_CONNECTION -> R.string.error_shizuku_connection
-        Problem.SHIZUKU_AUTHORIZATION -> R.string.error_shizuku_authorization
-        Problem.SHIZUKU_UNSUPPORTED -> R.string.error_shizuku_unsupported
-        Problem.SHIZUKU_SERVICE -> R.string.error_shizuku_service
-        Problem.SHIZUKU_SHELL -> R.string.error_shizuku_shell
-        Problem.NETWORK_UNAVAILABLE -> R.string.network_adb_unavailable
-        Problem.NETWORK_AUTHORIZATION -> R.string.network_adb_authorization_needed
-        Problem.NETWORK_IDENTITY -> R.string.network_adb_wrong_identity
-        Problem.NETWORK_KEY -> R.string.network_adb_key_unavailable
-    }
-)
+private fun problemText(problem: Problem): String = stringResource(problem.messageRes)
 
 @Composable
 fun EmptyCard(text: String) {

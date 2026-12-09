@@ -33,7 +33,7 @@ internal class ConnectionWatcher(
     /** Set while the packet trace runs; events then carry byte counts, otherwise none. */
     @Volatile var countingBytes = false
 
-    private class Contact(val event: JSONObject, val first: Long, val counted: Boolean) {
+    private class Contact(val event: JSONObject, val first: Long, var counted: Boolean) {
         var last = first
         val sockets = HashSet<Long>()
         /** When this event was last written, and what it said then; never written yet when [writtenAt] is 0. */
@@ -117,6 +117,7 @@ internal class ConnectionWatcher(
                         Contact(template(flow.uid, flow.proto, "", flow.remotePort), now, countingBytes)
                     }
                 }
+                contact.counted = true
                 contact.sent += bytes.sent
                 contact.received += bytes.received
                 for ((ts, n) in bytes.sentAt) if (!wasAttended(flow.uid, toWallMs(ts))) contact.sentUnattended += n

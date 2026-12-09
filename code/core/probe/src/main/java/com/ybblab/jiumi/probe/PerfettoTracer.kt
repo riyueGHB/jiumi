@@ -212,7 +212,7 @@ internal class PerfettoTracer(
     /** Thread to process and user, from /proc; a thread that has already exited stays unknown. */
     private fun resolve(tid: Int): Client? = runCatching {
         val status = File("/proc/$tid/status").readLines()
-        fun field(name: String) = status.first { it.startsWith("$name:") }.substringAfter(':').trim().split(Regex("\\s+"))[0]
+        fun field(name: String) = status.first { it.startsWith("$name:") }.substringAfter(':').trim().split(WHITESPACE)[0]
         val pid = field("Tgid").toInt()
         val uid = field("Uid").toInt()
         val process = commandLine(pid) ?: field("Name")
@@ -256,6 +256,7 @@ internal class PerfettoTracer(
     }
 
     private companion object {
+        val WHITESPACE = Regex("\\s+")
         const val PACKET_SOURCE = "android.network_packets"
         /** Prefix of provider operations in the rules: ContentProvider@<host process>.<operation>. */
         const val PROVIDER_PREFIX = "ContentProvider@"

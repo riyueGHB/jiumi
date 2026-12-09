@@ -39,11 +39,11 @@ object Overlap {
         ownerOf: (JiumiStore.Call) -> String?,
         recordedAs: (category: String) -> Set<String> = { emptySet() }
     ): Result {
-        val room = HashMap<JiumiStore.Access, Int>()
-        accesses.forEach { (a, _) -> room[a] = a.count }
-        val byKey = accesses.filter { it.first.pkg != null }.groupBy({ (access, category) ->
+        val room = IntArray(accesses.size) { accesses[it].first.count }
+        val byKey = accesses.indices.filter { accesses[it].first.pkg != null }.groupBy({ idx ->
+            val (access, category) = accesses[idx]
             AppKey(access.uid, access.pkg) to category
-        }, { it.first }).mapValues { (_, list) -> Candidates(list) }
+        }).mapValues { (_, indices) -> Candidates(indices, accesses) }
         val absorbed = LinkedHashMap<JiumiStore.Access, MutableList<JiumiStore.Call>>()
         val left = ArrayList<Pair<JiumiStore.Call, String>>()
         for (entry in calls.sortedBy { it.first.t }) {
@@ -52,12 +52,13 @@ object Overlap {
             val key = AppKey(call.uid, ownerOf(call))
             val candidates = (listOf(category) + (recordedAs(category) - category))
                 .flatMap { byKey[key to it]?.near(call).orEmpty() }
-            for (a in candidates) {
+            for (idx in candidates) {
                 if (remaining == 0) break
+                val a = accesses[idx].first
                 if (!matches(a, call)) continue
-                val take = minOf(remaining, room.getValue(a))
+                val take = minOf(remaining, room[idx])
                 if (take == 0) continue
-                room[a] = room.getValue(a) - take
+                room[idx] -= take
                 remaining -= take
                 absorbed.getOrPut(a) { ArrayList() } += call.copy(count = take)
             }
@@ -70,18 +71,23 @@ object Overlap {
      * One app's accesses of one category, by start. Only those that can meet a call are looked at:
      * none starting after it ends, none ending (as [matches] reckons) well before it starts.
      */
-    private class Candidates(list: List<JiumiStore.Access>) {
+    private class Candidates(indices: List<Int>, accesses: List<Pair<JiumiStore.Access, String>>) {
         // Positions in the given order, by start: what is returned keeps the given order.
-        private val order = list.indices.sortedBy { list[it].t }
-        private val sorted = order.map { list[it] }
-        private val starts = LongArray(sorted.size) { sorted[it].t }
+        private val order = indices.indices.sortedBy { accesses[indices[it]].first.t }
+        private val sorted = IntArray(order.size) { indices[order[it]] }
+        private val alreadyOrdered = order.indices.all { order[it] == it }
+        private val starts = LongArray(sorted.size) { accesses[sorted[it]].first.t }
         // The latest end among each prefix; at least as late as [matches] lets any of them reach.
         private val reach = LongArray(sorted.size).also { reach ->
             var latest = Long.MIN_VALUE
-            sorted.forEachIndexed { i, a -> latest = maxOf(latest, a.t, a.end); reach[i] = latest }
+            sorted.forEachIndexed { i, idx ->
+                val a = accesses[idx].first
+                latest = maxOf(latest, a.t, a.end)
+                reach[i] = latest
+            }
         }
 
-        fun near(call: JiumiStore.Call): List<JiumiStore.Access> {
+        fun near(call: JiumiStore.Call): List<Int> {
             val from = call.t - SLACK_MS - SystemRecord.MINUTE_MS
             var low = 0
             var high = reach.size
@@ -97,6 +103,7 @@ object Overlap {
                 if (starts[mid] <= call.end + SLACK_MS) low = mid + 1 else high = mid
             }
             if (first >= low) return emptyList()
+            if (alreadyOrdered) return List(low - first) { sorted[first + it] }
             return (first until low).sortedBy { order[it] }.map { sorted[it] }
         }
     }
@@ -122,14 +129,16 @@ object Overlap {
         val available = IntArray(rows.size) { rows[it].count }
         val notes = rows.indices.filter { i -> rows[i].let { it.op in companionOps && canMatchNote(it) } }
             .groupBy { NoteKey(rows[it]) }.mapValues { (_, indices) -> indices.sortedBy { rows[it].t } }
-        for (row in rows) {
+        for (rowIndex in rows.indices) {
+            val row = rows[rowIndex]
             val session = canMatchSession(row)
             val ops = when {
                 session -> setOf(row.op)
                 canMatchNote(row) -> companions[row.op] ?: continue
                 else -> continue
             }
-            var remaining = row.count
+            var remaining = available[rowIndex]
+            if (remaining <= 0) continue
             for (op in ops) {
                 val key = NoteKey(row).copy(op = op, source = if (session) "live" else row.source)
                 val indices = notes[key] ?: continue
@@ -138,6 +147,7 @@ object Overlap {
                 val first = indices.binarySearch { i -> if (rows[i].t < start) -1 else 1 }.let { -it - 1 }
                 for (j in first until indices.size) {
                     val i = indices[j]
+                    if (i == rowIndex) continue
                     val candidate = rows[i]
                     if (remaining == 0 || candidate.t > row.t + slackMs) break
                     if (row.source == "system" && row.t != candidate.t &&
@@ -169,7 +179,16 @@ object Overlap {
     fun withoutCompanionCounts(rows: List<JiumiStore.OpCount>, companions: Map<String, Set<String>>): List<JiumiStore.OpCount> {
         if (companions.isEmpty()) return rows
         return rows.groupBy { HistoryKey(it.from, it.to, it.uid, it.pkg) }.values.flatMap { slot ->
-            val counts = slot.associateByTo(LinkedHashMap()) { it.op }
+            val counts = LinkedHashMap<String, JiumiStore.OpCount>()
+            for (row in slot) {
+                val existing = counts[row.op]
+                counts[row.op] = if (existing == null) row else existing.copy(
+                    fg = existing.fg + row.fg, bg = existing.bg + row.bg,
+                    fgRejected = existing.fgRejected + row.fgRejected,
+                    bgRejected = existing.bgRejected + row.bgRejected,
+                    durationMs = existing.durationMs + row.durationMs
+                )
+            }
             for ((op, companionOps) in companions) {
                 val primary = counts[op] ?: continue
                 var fg = primary.fg

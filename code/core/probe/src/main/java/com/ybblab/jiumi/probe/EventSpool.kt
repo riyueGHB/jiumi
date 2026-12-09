@@ -6,7 +6,10 @@ package com.ybblab.jiumi.probe
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
 
 /**
  * Append-only record of what the monitor observed, kept until the app has read it.
@@ -16,14 +19,25 @@ import java.io.RandomAccessFile
  * [limitBytes] (0: no limit), or when free space falls below [MIN_FREE_BYTES], the oldest segment
  * is dropped; the app sees the gap in sequence numbers and reports the loss.
  */
-internal class EventSpool(private val directory: File, private val segmentBytes: Long = SEGMENT_BYTES) {
+internal class EventSpool(
+    private val directory: File,
+    private val segmentBytes: Long = SEGMENT_BYTES,
+    private val openSegment: (File) -> FileOutputStream = { FileOutputStream(it, true) }
+) {
     @Volatile var limitBytes = DEFAULT_LIMIT_BYTES
     @Volatile var exclusions = MonitoringExclusions()
 
     private var seq: Long
     private var current: File
+    private var currentBytes: Long
+    private var currentStream: FileOutputStream? = null
+    private var writesSinceTrim = 0
     private val epoch: Long
     private var rotateAfterWriteFailure = false
+    // Cached byte cursor for sequential paged reads, avoiding O(M^2/P) re-parsing of already-read lines.
+    private var readCursorFile: File? = null
+    private var readCursorSeq = 0L
+    private var readCursorOffset = 0L
 
     init {
         directory.mkdirs()
@@ -37,6 +51,7 @@ internal class EventSpool(private val directory: File, private val segmentBytes:
             if (tail?.validLastLine != true) seq++
             segmentFile(seq + 1).also { it.createNewFile() }
         } else last ?: segmentFile(seq + 1)
+        currentBytes = if (current.exists()) current.length() else 0L
         val identity = File(directory, "events-epoch")
         epoch = (if (existing.isEmpty()) null else runCatching { identity.readText().toLong() }.getOrNull())
             ?: java.security.SecureRandom().nextLong().ushr(1).coerceAtLeast(1L).also {
@@ -51,11 +66,54 @@ internal class EventSpool(private val directory: File, private val segmentBytes:
     fun append(event: JSONObject) {
         if (exclusions.blocksEvent(event)) return
         event.put("seq", ++seq)
-        if (current.length() >= segmentBytes || rotateAfterWriteFailure) current = segmentFile(seq)
+        val rotated = currentBytes >= segmentBytes || rotateAfterWriteFailure
+        if (rotated) {
+            closeStream()
+            current = segmentFile(seq)
+            currentBytes = 0L
+        }
+        if (rotated || ++writesSinceTrim >= TRIM_EVERY) {
+            writesSinceTrim = 0
+            trim()
+        }
+        val line = (event.toString() + "\n").toByteArray(StandardCharsets.UTF_8)
         rotateAfterWriteFailure = true
-        current.appendText(event.toString() + "\n")
+        try {
+            writeBytes(line)
+        } catch (error: IOException) {
+            // The failed write may have reached disk in part or in full. Retry only after rolling it back.
+            rollbackWrite(error)
+            trim()
+            try {
+                writeBytes(line)
+            } catch (retryError: IOException) {
+                rollbackWrite(retryError)
+                throw retryError
+            }
+        }
         rotateAfterWriteFailure = false
-        trim()
+    }
+
+    private fun writeBytes(bytes: ByteArray) {
+        val stream = currentStream ?: openSegment(current).also { currentStream = it }
+        stream.write(bytes)
+        currentBytes += bytes.size
+    }
+
+    private fun rollbackWrite(writeError: IOException) {
+        closeStream()
+        if (current.length() <= currentBytes) return
+        try {
+            RandomAccessFile(current, "rw").use { it.setLength(currentBytes) }
+        } catch (rollbackError: IOException) {
+            writeError.addSuppressed(rollbackError)
+            throw writeError
+        }
+    }
+
+    private fun closeStream() {
+        runCatching { currentStream?.close() }
+        currentStream = null
     }
 
     /**
@@ -66,22 +124,121 @@ internal class EventSpool(private val directory: File, private val segmentBytes:
     fun read(knownEpoch: Long, cursor: Long, max: Int): JSONObject {
         val after = cursor.takeIf { knownEpoch == epoch && it in 0..seq } ?: 0L
         val all = segments()
-        all.zipWithNext().forEach { (segment, next) -> if (firstSequence(next) - 1 <= after) segment.delete() }
+        all.zipWithNext().forEach { (segment, next) ->
+            // Older probes could also write the successor's first sequence into this segment.
+            if (firstSequence(next) <= after) {
+                if (segment == readCursorFile) readCursorFile = null
+                segment.delete()
+            }
+        }
+        val remaining = segments()
         val events = JSONArray()
         var more = false
-        for (file in segments()) {
-            file.useLines { lines ->
-                for (line in lines) {
+        var lastReadFile: File? = null
+        var lastReadSeq = after
+        var lastReadOffset = 0L
+        for (file in remaining) {
+            val startOffset = if (file == readCursorFile && after == readCursorSeq && readCursorOffset <= file.length()) {
+                readCursorOffset
+            } else 0L
+            RandomAccessFile(file, "r").use { raf ->
+                if (startOffset > 0L) raf.seek(startOffset)
+                val reader = LineReader(raf, startOffset)
+                while (true) {
+                    val lineStart = reader.position
+                    val line = reader.readLineUtf8() ?: break
+                    val lineEnd = reader.position
+                    val quickSeq = extractSeq(line)
+                    if (quickSeq != null && quickSeq <= lastReadSeq) continue
                     val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
-                    if (event.optLong("seq") <= after) continue
-                    if (events.length() >= max) { more = true; break }
+                    val eventSeq = event.optLong("seq")
+                    // A segment from an older probe may hold a duplicate after a failed write.
+                    if (eventSeq <= lastReadSeq) continue
+                    if (events.length() >= max) {
+                        more = true
+                        // Record offset right before the unread event if nothing was read yet in this file
+                        if (lastReadFile == null) {
+                            lastReadFile = file
+                            lastReadSeq = after
+                            lastReadOffset = lineStart
+                        }
+                        break
+                    }
                     events.put(event)
+                    lastReadFile = file
+                    lastReadSeq = eventSeq
+                    lastReadOffset = lineEnd
                 }
             }
             if (more) break
         }
-        val first = segments().firstOrNull()?.let(::firstSequence) ?: (seq + 1)
+        if (lastReadFile != null) {
+            readCursorFile = lastReadFile
+            readCursorSeq = lastReadSeq
+            readCursorOffset = lastReadOffset
+        }
+        val first = remaining.firstOrNull()?.let(::firstSequence) ?: (seq + 1)
         return JSONObject().put("epoch", epoch).put("events", events).put("last", seq).put("first", first).put("more", more)
+    }
+
+    /** Fast-path extraction of numeric `"seq":<long>` from a JSONL line to skip already-read rows without JSON parsing. */
+    private fun extractSeq(line: String): Long? {
+        val key = line.indexOf("\"seq\":")
+        if (key < 0) return null
+        var i = key + 6
+        val n = line.length
+        while (i < n && line[i] == ' ') i++
+        if (i >= n || line[i] !in '0'..'9') return null
+        var v = 0L
+        while (i < n) {
+            val c = line[i]
+            if (c !in '0'..'9') break
+            v = v * 10L + (c - '0')
+            i++
+        }
+        return v
+    }
+
+    /** Buffered UTF-8 line reader over [RandomAccessFile] that tracks exact byte offsets. */
+    private class LineReader(private val raf: RandomAccessFile, startOffset: Long) {
+        private val buf = ByteArray(16_384)
+        private var bufPos = 0
+        private var bufLen = 0
+        private val line = ByteArrayOutputStream(512)
+        var position = startOffset
+            private set
+
+        fun readLineUtf8(): String? {
+            line.reset()
+            var any = false
+            while (true) {
+                if (bufPos >= bufLen) {
+                    bufLen = raf.read(buf)
+                    bufPos = 0
+                    if (bufLen <= 0) break
+                }
+                any = true
+                var nl = -1
+                for (i in bufPos until bufLen) {
+                    if (buf[i] == '\n'.code.toByte()) { nl = i; break }
+                }
+                if (nl >= 0) {
+                    val count = nl - bufPos
+                    if (count > 0) line.write(buf, bufPos, count)
+                    position += (count + 1).toLong()
+                    bufPos = nl + 1
+                    return line.toString(StandardCharsets.UTF_8.name()).trimEnd('\r')
+                } else {
+                    val count = bufLen - bufPos
+                    line.write(buf, bufPos, count)
+                    position += count.toLong()
+                    bufPos = bufLen
+                }
+            }
+            return if (any) line.toString(StandardCharsets.UTF_8.name()).trimEnd('\r') else null
+        }
+
+        private class ByteArrayOutputStream(initial: Int) : java.io.ByteArrayOutputStream(initial)
     }
 
     @Synchronized
@@ -90,11 +247,15 @@ internal class EventSpool(private val directory: File, private val segmentBytes:
     /** Drops the oldest segments while over the limit or short of space; the current one stays. */
     private fun trim() {
         var all = segments()
+        var total = all.sumOf { it.length() }
         while (all.size > 1) {
-            val over = limitBytes > 0 && all.sumOf { it.length() } > limitBytes
+            val over = limitBytes > 0 && total > limitBytes
             val short = directory.usableSpace < MIN_FREE_BYTES
             if (!over && !short) break
-            all.first().delete()
+            val oldest = all.first()
+            total -= oldest.length()
+            if (oldest == readCursorFile) readCursorFile = null
+            oldest.delete()
             all = all.drop(1)
         }
     }
@@ -139,5 +300,6 @@ internal class EventSpool(private val directory: File, private val segmentBytes:
         const val DEFAULT_LIMIT_BYTES = 256L * 1024 * 1024
         /** Whatever the limit, the monitor never fills the phone. */
         const val MIN_FREE_BYTES = 512L * 1024 * 1024
+        private const val TRIM_EVERY = 64
     }
 }

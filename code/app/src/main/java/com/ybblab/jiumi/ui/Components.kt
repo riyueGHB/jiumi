@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +41,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.ybblab.jiumi.ui.theme.StatusWarning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,9 +60,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInParent
@@ -154,6 +161,7 @@ fun ListRow(
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     leading: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
     extra: (@Composable ColumnScope.() -> Unit)? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     minHeight: Dp = 48.dp,
@@ -162,7 +170,7 @@ fun ListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier)
             .heightIn(min = minHeight)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -344,14 +352,15 @@ fun Badge(text: String, color: Color) {
     }
 }
 
-@Composable
-fun shortTime(t: Long): String {
-    val context = LocalContext.current
-    return if (DateUtils.isToday(t)) DateFormat.getTimeFormat(context).format(t)
-    else DateUtils.formatDateTime(context, t, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR)
-}
+private val integerFormats = ThreadLocal<Pair<java.util.Locale, NumberFormat>>()
 
-fun formatCount(value: Long): String = NumberFormat.getIntegerInstance().format(value)
+fun formatCount(value: Long): String {
+    val locale = java.util.Locale.getDefault()
+    val cached = integerFormats.get()
+    val format = if (cached != null && cached.first == locale) cached.second
+    else NumberFormat.getIntegerInstance(locale).also { integerFormats.set(locale to it) }
+    return format.format(value)
+}
 
 @Composable
 fun formatBytes(bytes: Long): String = android.text.format.Formatter.formatShortFileSize(LocalContext.current, bytes)
@@ -529,16 +538,6 @@ fun BottomAction(text: String, filled: Boolean = true, enabled: Boolean = true, 
     }
 }
 
-/** A granted step: a small check in a grey circle where its action was. */
-@Composable
-fun DoneMark() {
-    Surface(modifier = Modifier.size(28.dp), shape = androidx.compose.foundation.shape.CircleShape, color = Ink.fill) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(JiumiIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
-        }
-    }
-}
-
 /**
  * The time a list row leads with, at its left edge: the clock time for today, otherwise the date over
  * the clock time. Rows of one list line up on it.
@@ -546,7 +545,8 @@ fun DoneMark() {
 @Composable
 fun TimeColumn(t: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val clock = DateFormat.getTimeFormat(context).format(t)
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
+    val clock = timeFormat.format(t)
     Column(modifier.width(TIME_COLUMN_WIDTH)) {
         if (DateUtils.isToday(t)) {
             Text(clock, style = MaterialTheme.typography.labelMedium,
@@ -603,19 +603,189 @@ fun emphasizeAppName(text: String): androidx.compose.ui.text.AnnotatedString {
     }
 }
 
+/** Copies [text] to the clipboard and shows a toast on pre-Android 13 builds without system confirmation. */
+internal fun copyToClipboard(context: android.content.Context, label: String, text: String, toastMessage: String) {
+    context.getSystemService(android.content.ClipboardManager::class.java)
+        ?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+        android.widget.Toast.makeText(context, toastMessage, android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** A selectable option card with a leading icon, active dot, and animated outline when chosen. */
+@Composable
+internal fun ChoiceCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    badge: (@Composable () -> Unit)? = null
+) {
+    val edge by animateColorAsState(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, label = "choiceEdge")
+    Surface(
+        shape = AppShapes.Card,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, edge),
+        modifier = Modifier.fillMaxWidth().clip(AppShapes.Card)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).background(Ink.fill, AppShapes.Control), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (selected) {
+                        SelectionDot()
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = Ink.primary)
+                    badge?.invoke()
+                }
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+/** A single-choice settings page backed by one card of radio rows and an optional footer note. */
+@Composable
+internal fun <T> SelectionScreen(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    onBack: () -> Unit,
+    note: String? = null
+) {
+    SubScreen(title, onBack) { padding ->
+        androidx.compose.foundation.lazy.LazyColumn(
+            Modifier.fillMaxSize().padding(padding).selectableGroup(),
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            item {
+                Card {
+                    options.forEachIndexed { index, value ->
+                        if (index > 0) InsetDivider(start = 16.dp)
+                        SelectionRow(label(value), selected = selected == value) { onSelect(value) }
+                    }
+                }
+            }
+            if (note != null) {
+                item {
+                    Text(note, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Standard confirmation dialog with optional warning icon and consistent surface styling. */
+@Composable
+internal fun ConfirmDialog(
+    title: String,
+    text: @Composable () -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    warningIcon: Boolean = false,
+    confirmColor: Color = MaterialTheme.colorScheme.onSurface,
+    confirmWeight: FontWeight = FontWeight.SemiBold,
+    dismissColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        icon = if (warningIcon) {
+            { Icon(JiumiIcons.Warning, null, tint = StatusWarning) }
+        } else null,
+        title = { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
+        text = text,
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(confirmLabel, fontWeight = confirmWeight, color = confirmColor)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel), color = dismissColor)
+            }
+        }
+    )
+}
+
+internal class CopyAction(val copied: Boolean, val copy: () -> Unit)
+
 /**
- * Tapping copies [text] to the clipboard. Android 13 and later confirm a copy themselves; older
- * versions get a short note.
+ * Copies [text] to the clipboard and briefly flips [CopyAction.copied] so the affordance confirms
+ * the copy even on Android 13+ builds that hide the system clipboard preview. Older Android
+ * versions also show a short toast.
  */
 @Composable
-fun Modifier.copyOnClick(text: String): Modifier {
+internal fun rememberCopyPackage(text: String): CopyAction {
     val context = LocalContext.current
-    val label = stringResource(com.ybblab.jiumi.R.string.copied_package)
-    return clickable(onClickLabel = stringResource(com.ybblab.jiumi.R.string.action_copy)) {
-        context.getSystemService(android.content.ClipboardManager::class.java)
-            ?.setPrimaryClip(android.content.ClipData.newPlainText(text, text))
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-            android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
-        }
+    val label = stringResource(R.string.copied_package)
+    var copies by remember(text) { mutableIntStateOf(0) }
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(text, copies) {
+        if (copies == 0) return@LaunchedEffect
+        copied = true
+        kotlinx.coroutines.delay(1500)
+        copied = false
+    }
+    return CopyAction(copied) {
+        copyToClipboard(context, text, text, label)
+        copies++
+    }
+}
+
+@Composable
+internal fun CopyAffordance(copied: Boolean, modifier: Modifier = Modifier) {
+    Icon(
+        if (copied) JiumiIcons.Check else JiumiIcons.Copy,
+        contentDescription = null,
+        tint = if (copied) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(start = 8.dp).size(AppIconSize.Inline)
+    )
+}
+
+/** Package name with a visible copy affordance; tapping copies the full name. */
+@Composable
+internal fun CopyablePackageText(
+    pkg: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines: Int = 1
+) {
+    val copy = rememberCopyPackage(pkg)
+    Row(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = stringResource(R.string.action_copy), onClick = copy.copy)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            pkg,
+            style = MaterialTheme.typography.bodySmall,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        Spacer(Modifier.width(5.dp))
+        Icon(
+            if (copy.copied) JiumiIcons.Check else JiumiIcons.Copy,
+            contentDescription = null,
+            tint = if (copy.copied) StatusSuccess else Ink.tertiary,
+            modifier = Modifier.size(AppIconSize.Inline)
+        )
+        Spacer(Modifier.width(4.dp))
     }
 }

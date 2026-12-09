@@ -8,32 +8,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.ybblab.jiumi.R
+import java.util.concurrent.ConcurrentHashMap
+
+private val stringIdCache = ConcurrentHashMap<String, Int>()
+
+@SuppressLint("DiscouragedApi")
+private fun stringId(context: android.content.Context, prefix: String, id: String): Int {
+    val name = "$prefix$id"
+    return stringIdCache.getOrPut(name) {
+        context.resources.getIdentifier(name, "string", context.packageName)
+    }
+}
 
 /**
  * Names of rules ids come from string resources named after them (cat_<id>, group_<id>, op_<name>),
  * so the rules file can grow without code changes; an id without a resource shows as itself.
  */
-@SuppressLint("DiscouragedApi")
 @Composable
 private fun named(prefix: String, id: String): String {
-    val context = LocalContext.current
-    val res = context.resources.getIdentifier("$prefix$id", "string", context.packageName)
+    val res = stringId(LocalContext.current, prefix, id)
     return if (res == 0) id else stringResource(res)
 }
 
 /** The resource [prefix]+[id] in [context]'s language, or null when there is none; for text built outside composition. */
-@SuppressLint("DiscouragedApi")
 fun resourceText(context: android.content.Context, prefix: String, id: String): String? {
-    val res = context.resources.getIdentifier("$prefix$id", "string", context.packageName)
+    val res = stringId(context, prefix, id)
     return if (res == 0) null else context.getString(res)
 }
 
 /** The resource [prefix]+[id], or null when there is none. */
-@SuppressLint("DiscouragedApi")
 @Composable
 private fun namedOrNull(prefix: String, id: String): String? {
-    val context = LocalContext.current
-    val res = context.resources.getIdentifier("$prefix$id", "string", context.packageName)
+    val res = stringId(LocalContext.current, prefix, id)
     return if (res == 0) null else stringResource(res)
 }
 

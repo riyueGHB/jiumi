@@ -172,7 +172,7 @@ object Management {
 
     /** Part of the platform: running as a system identity, kept alive by the system, or sharing its identity. */
     fun isCore(f: PackageFacts, rules: ManageRules) =
-        f.uid % 100_000 < FIRST_APP_UID || f.persistent || f.sharedUser in rules.sharedUsers
+        f.uid % 100_000 < FIRST_APP_UID || f.persistent || f.sharedUser in rules.sharedUsers || f.pkg in rules.corePackages
 
     /** A core component expert mode may change: not persistent, and not one the phone cannot do without. */
     fun expertMay(f: PackageFacts, rules: ManageRules) = !f.persistent && f.pkg !in rules.corePackages
@@ -265,7 +265,21 @@ private fun JSONObject.stringOrNull(key: String): String? =
 
 /** Reads package facts from the phone. */
 class PackageFactsSource(private val context: Context) {
+    private data class CachedInstaller(val firstInstallTime: Long, val lastUpdateTime: Long, val installer: String?)
+
     private val pm = context.packageManager
+    private val installerCache = java.util.concurrent.ConcurrentHashMap<String, CachedInstaller>()
+
+    private fun installerOf(info: PackageInfo): String? {
+        val pkg = info.packageName
+        val existing = installerCache[pkg]
+        if (existing != null && existing.firstInstallTime == info.firstInstallTime && existing.lastUpdateTime == info.lastUpdateTime) {
+            return existing.installer
+        }
+        val resolved = runCatching { pm.getInstallSourceInfo(pkg).installingPackageName }.getOrNull()
+        installerCache[pkg] = CachedInstaller(info.firstInstallTime, info.lastUpdateTime, resolved)
+        return resolved
+    }
 
     /** [pkg]'s facts, from the [shell]'s list when the phone will not show it. */
     fun facts(pkg: String, shell: List<ShellPackage> = emptyList()): PackageFacts? {
@@ -335,7 +349,7 @@ class PackageFactsSource(private val context: Context) {
             hasCode = app.flags and ApplicationInfo.FLAG_HAS_CODE != 0,
             launchable = launchable,
             roles = roles[pkg].orEmpty(),
-            installer = runCatching { pm.getInstallSourceInfo(pkg).installingPackageName }.getOrNull(),
+            installer = installerOf(info),
             factoryPreload = !system && firstBoot != null && Management.isFactoryTime(info.firstInstallTime, firstBoot),
             installedAt = info.firstInstallTime.takeIf { it > 0 }
         )

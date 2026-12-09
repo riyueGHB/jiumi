@@ -74,8 +74,7 @@ internal fun SettingsScreen(
     onOpenSection: (SettingsSection) -> Unit,
     onOpenTheme: () -> Unit,
     onOpenLanguage: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onOpenNetworkManagement: () -> Unit
+    onOpenAbout: () -> Unit
 ) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.canScrollBackward } }
@@ -101,9 +100,6 @@ internal fun SettingsScreen(
             item {
                 Card {
                     SettingsSectionRow(SettingsSection.MANAGEMENT, onOpenSection)
-                    InsetDivider()
-                    ListRow(stringResource(R.string.network_management_title), leading = { IconTile(JiumiIcons.Network) },
-                        onClick = onOpenNetworkManagement) { Chevron() }
                     InsetDivider()
                     SettingsSectionRow(SettingsSection.ADVANCED, onOpenSection)
                 }
@@ -154,6 +150,7 @@ internal fun SettingsSectionScreen(
     onOpenPairing: () -> Unit,
     onOpenNetwork: () -> Unit,
     onOpenMonitoringExclusions: () -> Unit,
+    onOpenDomainBypass: () -> Unit,
     onOpenAppSort: () -> Unit,
     onHideFromRecentsChange: (Boolean) -> Unit
 ) {
@@ -336,6 +333,18 @@ internal fun SettingsSectionScreen(
                         GroupTitle(stringResource(R.string.settings_domain_recording), Modifier.padding(top = 24.dp))
                         DomainRecordingRow()
                     }
+                    item {
+                        val bypass by controller.domainBypass.collectAsStateWithLifecycle()
+                        Spacer(Modifier.height(16.dp))
+                        Card {
+                            ListRow(stringResource(R.string.domain_bypass), leading = { IconTile(JiumiIcons.Link) },
+                                onClick = onOpenDomainBypass) {
+                                TrailingValue(bypass.size.toString())
+                                Chevron()
+                            }
+                        }
+                        GroupFooter(stringResource(R.string.domain_bypass_desc))
+                    }
                 }
                 SettingsSection.NOTIFICATIONS -> item { NoticeRows(state.notices, controller) }
                 SettingsSection.RECORDS -> {
@@ -393,29 +402,20 @@ internal fun SettingsSectionScreen(
                             }
                         }
                         if (askAllowRemove) {
-                            androidx.compose.material3.AlertDialog(
-                                onDismissRequest = { askAllowRemove = false },
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                icon = { Icon(JiumiIcons.Warning, null, tint = com.ybblab.jiumi.ui.theme.StatusWarning) },
-                                title = { Text(stringResource(R.string.allow_remove_title), style = MaterialTheme.typography.titleMedium) },
+                            ConfirmDialog(
+                                title = stringResource(R.string.allow_remove_title),
                                 text = {
                                     Text(emphasizeAppName(stringResource(R.string.allow_remove_body)), style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 },
-                                confirmButton = {
-                                    androidx.compose.material3.TextButton(onClick = {
-                                        askAllowRemove = false
-                                        controller.setAllowRemovePreinstalled(true)
-                                    }) {
-                                        Text(stringResource(R.string.allow_remove_confirm), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.error)
-                                    }
+                                confirmLabel = stringResource(R.string.allow_remove_confirm),
+                                onConfirm = {
+                                    askAllowRemove = false
+                                    controller.setAllowRemovePreinstalled(true)
                                 },
-                                dismissButton = {
-                                    androidx.compose.material3.TextButton(onClick = { askAllowRemove = false }) {
-                                        Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
+                                onDismiss = { askAllowRemove = false },
+                                warningIcon = true,
+                                confirmColor = MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -444,38 +444,16 @@ internal fun SettingsSectionScreen(
 @Composable
 fun ThemeScreen(preferences: AppPreferences, onBack: () -> Unit) {
     val mode by preferences.themeMode.collectAsStateWithLifecycle()
-    SubScreen(stringResource(R.string.section_appearance), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).selectableGroup(), contentPadding = PaddingValues(16.dp)) {
-            item {
-                Card {
-                    ThemeMode.entries.forEachIndexed { index, value ->
-                        if (index > 0) InsetDivider(start = 16.dp)
-                        SelectionRow(themeLabel(value), selected = mode == value) { preferences.setThemeMode(value) }
-                    }
-                }
-            }
-        }
-    }
+    SelectionScreen(stringResource(R.string.section_appearance), ThemeMode.entries, mode, { themeLabel(it) },
+        preferences::setThemeMode, onBack)
 }
 
 @Composable
 fun LanguageScreen(preferences: AppPreferences, onBack: () -> Unit) {
     // The activity is recreated after a change, so the current value is read on each composition.
     val current = preferences.language
-    SubScreen(stringResource(R.string.settings_language), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).selectableGroup(), contentPadding = PaddingValues(16.dp)) {
-            item {
-                Card {
-                    AppLanguage.entries.forEachIndexed { index, value ->
-                        if (index > 0) InsetDivider(start = 16.dp)
-                        SelectionRow(languageLabel(value), selected = current == value) {
-                            if (current != value) preferences.setLanguage(value)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    SelectionScreen(stringResource(R.string.settings_language), AppLanguage.entries, current, { languageLabel(it) },
+        { if (current != it) preferences.setLanguage(it) }, onBack)
 }
 
 @Composable
@@ -521,22 +499,8 @@ fun spoolLabel(mb: Int): String = when {
 @Composable
 fun SpoolScreen(controller: MonitorController, onBack: () -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
-    SubScreen(stringResource(R.string.settings_spool), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).selectableGroup(), contentPadding = PaddingValues(16.dp)) {
-            item {
-                Card {
-                    SPOOL_CHOICES.forEachIndexed { index, mb ->
-                        if (index > 0) InsetDivider(start = 16.dp)
-                        SelectionRow(spoolLabel(mb), selected = state.spoolLimitMb == mb) { controller.setSpoolLimit(mb) }
-                    }
-                }
-            }
-            item {
-                Text(stringResource(R.string.spool_note), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-            }
-        }
-    }
+    SelectionScreen(stringResource(R.string.settings_spool), SPOOL_CHOICES, state.spoolLimitMb, { spoolLabel(it) },
+        controller::setSpoolLimit, onBack, note = stringResource(R.string.spool_note))
 }
 
 /** Monitoring history with an explicit action to open a session report. */
@@ -613,26 +577,17 @@ private fun ExpertModeRow(on: Boolean, onChange: (Boolean) -> Unit) {
         JiumiSwitch(on) { if (it) asking = true else onChange(false) }
     }
     if (asking) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { asking = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            icon = { Icon(JiumiIcons.Warning, null, tint = com.ybblab.jiumi.ui.theme.StatusWarning) },
-            title = { Text(stringResource(R.string.expert_title), style = MaterialTheme.typography.titleMedium) },
+        ConfirmDialog(
+            title = stringResource(R.string.expert_title),
             text = {
                 Text(emphasizeAppName(stringResource(R.string.expert_body)), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { asking = false; onChange(true) }) {
-                    Text(stringResource(R.string.expert_confirm), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { asking = false }) {
-                    Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
+            confirmLabel = stringResource(R.string.expert_confirm),
+            onConfirm = { asking = false; onChange(true) },
+            onDismiss = { asking = false },
+            warningIcon = true,
+            confirmColor = MaterialTheme.colorScheme.error
         )
     }
 }
@@ -705,6 +660,9 @@ private fun DomainRecordingRow() {
     val running by domains.running.collectAsStateWithLifecycle()
     val strict by domains.strictPrivateDns.collectAsStateWithLifecycle()
     val vpn by domains.vpnPresent.collectAsStateWithLifecycle()
+    val paused by domains.paused.collectAsStateWithLifecycle()
+    // Paused for another VPN still counts as on: it starts again by itself once that VPN is gone.
+    val on = enabled || (paused && vpn)
     var refused by remember { mutableStateOf(false) }
     val consent = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
@@ -721,12 +679,14 @@ private fun DomainRecordingRow() {
         }
     }
     Card {
-        ListRow(stringResource(R.string.settings_domains), leading = { IconTile(JiumiIcons.Network) }, onClick = { turn(!enabled) }) {
-            JiumiSwitch(enabled) { turn(it) }
+        ListRow(stringResource(R.string.settings_domains), leading = { IconTile(JiumiIcons.Network) }, onClick = { turn(!on) }) {
+            JiumiSwitch(on) { turn(it) }
         }
     }
     val (note, warning) = when {
         refused -> stringResource(R.string.settings_domains_refused) to true
+        paused && vpn -> stringResource(R.string.settings_domains_paused) to false
+        paused -> stringResource(R.string.settings_domains_paused_ended) to true
         enabled && running && strict -> stringResource(R.string.settings_domains_private_dns) to true
         // Not this app's own VPN: another app's holds the phone's one VPN slot.
         !running && vpn -> stringResource(R.string.settings_domains_other_vpn) to true

@@ -30,28 +30,51 @@ class AccessRules(
     /** [icon] names the group's symbol in the app. */
     data class Group(val id: String, val categories: List<String>, val icon: String = "")
 
-    fun groupOf(category: String): Group? = groups.firstOrNull { category in it.categories }
-
+    private val groupByCategory: Map<String, Group> = buildMap {
+        for (g in groups) for (c in g.categories) putIfAbsent(c, g)
+    }
     private val categoryByOp = categories.flatMap { c -> c.ops.map { it to c.id } }.toMap()
-    private val categoryByCall = categories.flatMap { c -> c.calls.map { it to c.id } }.toMap()
+    private val categoryByIfaceMethod: Map<String, Map<String, String>>
+    private val wildcardCategoryByIface: Map<String, String>
+    private val recordedAsByCategory: Map<String, Set<String>>
 
-    val ops: List<String> get() = categories.flatMap { it.ops }
-    val calls: List<String> get() = categories.flatMap { it.calls }
+    init {
+        val exact = HashMap<String, HashMap<String, String>>()
+        val wildcard = HashMap<String, String>()
+        for (c in categories) {
+            for (call in c.calls) {
+                val dot = call.lastIndexOf('.')
+                if (dot <= 0) continue
+                val iface = call.substring(0, dot)
+                val method = call.substring(dot + 1)
+                if (method == "*") wildcard[iface] = c.id
+                else exact.getOrPut(iface) { HashMap() }[method] = c.id
+            }
+        }
+        categoryByIfaceMethod = exact
+        wildcardCategoryByIface = wildcard
+        val withOps = categories.filter { it.ops.isNotEmpty() }.mapTo(HashSet()) { it.id }
+        recordedAsByCategory = categories.associate { own ->
+            val candidates = own.recordedAs.ifEmpty { listOf(own.id) }
+            own.id to candidates.filterTo(LinkedHashSet()) { it in withOps }
+        }
+    }
+
+    fun groupOf(category: String): Group? = groupByCategory[category]
+
+    val ops: List<String> = categories.flatMap { it.ops }
+    val calls: List<String> = categories.flatMap { it.calls }
 
     fun categoryOf(op: String): String? = categoryByOp[op]
 
     fun categoryOfCall(iface: String, method: String): String? =
-        categoryByCall["$iface.$method"] ?: categoryByCall["$iface.*"]
+        categoryByIfaceMethod[iface]?.get(method) ?: wildcardCategoryByIface[iface]
 
     /**
      * Categories whose AppOps records count as the system having recorded a call of [category];
      * empty when the system has no record that could cover it.
      */
-    fun recordedAs(category: String): Set<String> {
-        val own = categories.firstOrNull { it.id == category } ?: return emptySet()
-        val candidates = own.recordedAs.ifEmpty { listOf(own.id) }
-        return candidates.filter { id -> categories.any { it.id == id && it.ops.isNotEmpty() } }.toSet()
-    }
+    fun recordedAs(category: String): Set<String> = recordedAsByCategory[category].orEmpty()
 
     fun monitorConfig(callTracing: Boolean, spoolLimitMb: Int, exclusions: JSONArray): String = JSONObject()
         .put("ops", JSONArray(ops.filterNot { it == projectionOp }))

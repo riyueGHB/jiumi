@@ -131,7 +131,7 @@ internal object AppOpsHistory {
                 }
                 stamp.find(line) != null -> {
                     val m = stamp.find(line)!!
-                    val text = m.groupValues[2]
+                    val text = padMillis(m.groupValues[2])
                     val t = (if ('.' in text) format else formatSeconds).parse(text)?.time ?: continue
                     if (m.groupValues[1] == "begin") begin = t
                     else {
@@ -172,6 +172,18 @@ internal object AppOpsHistory {
         }
         check(endRead) { "Incomplete AppOps snapshot" }
         return slots
+    }
+
+    /** Pads 1-2 fractional second digits to 3 digits so SimpleDateFormat(".SSS") reads decimal ms. */
+    internal fun padMillis(stamp: String): String {
+        val dot = stamp.lastIndexOf('.')
+        if (dot < 0) return stamp
+        val frac = stamp.length - dot - 1
+        return when (frac) {
+            1 -> "${stamp}00"
+            2 -> "${stamp}0"
+            else -> stamp
+        }
     }
 
     /** "+1h2m3s456ms" as milliseconds. */

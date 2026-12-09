@@ -39,6 +39,9 @@ internal class DnsTcp(
 
     private val random = SecureRandom()
     private val connections = HashMap<Key, Connection>()
+    @Volatile private var hasActiveConnections = false
+
+    val hasConnections: Boolean get() = hasActiveConnections
 
     @Synchronized
     fun receive(segment: DnsPacket.TcpSegment) {
@@ -47,7 +50,10 @@ internal class DnsTcp(
         val connection = connections[key]
         val flags = segment.flags
         if (flags and RST != 0) {
-            if (segment.seq == connection?.receive) connections.remove(key)
+            if (segment.seq == connection?.receive) {
+                connections.remove(key)
+                hasActiveConnections = connections.isNotEmpty()
+            }
             return
         }
         if (flags and SYN != 0 && flags and ACK == 0) {
@@ -56,6 +62,7 @@ internal class DnsTcp(
             } else if (connection == null && connections.size < MAX_CONNECTIONS) {
                 val created = Connection(segment, random.nextInt(), now)
                 connections[key] = created
+                hasActiveConnections = true
                 sendTracked(created, SYN or ACK, EMPTY)
             }
             return
@@ -73,6 +80,7 @@ internal class DnsTcp(
             connection.pending = null
             if (pending.flags and FIN != 0) {
                 connections.remove(key)
+                hasActiveConnections = connections.isNotEmpty()
                 return
             }
             connection.established = true
@@ -157,6 +165,10 @@ internal class DnsTcp(
 
     @Synchronized
     fun tick() {
+        if (connections.isEmpty()) {
+            hasActiveConnections = false
+            return
+        }
         val now = clock()
         val iterator = connections.values.iterator()
         while (iterator.hasNext()) {
@@ -171,14 +183,19 @@ internal class DnsTcp(
                 emit(c, pending.seq, pending.flags, pending.data)
             }
         }
+        hasActiveConnections = connections.isNotEmpty()
     }
 
     @Synchronized
-    fun clear() = connections.clear()
+    fun clear() {
+        connections.clear()
+        hasActiveConnections = false
+    }
 
     private fun reset(key: Key, c: Connection) {
         emit(c, c.next, RST or ACK, EMPTY)
         connections.remove(key)
+        hasActiveConnections = connections.isNotEmpty()
     }
 
     private fun sendTracked(c: Connection, flags: Int, data: ByteArray) {

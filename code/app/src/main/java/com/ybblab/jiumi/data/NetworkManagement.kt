@@ -21,7 +21,8 @@ internal data class ManagedNetworkApp(
     val pkg: String,
     val uid: Int,
     val installedAt: Long,
-    val verifiedBoot: Int
+    val verifiedBoot: Int,
+    val expert: Boolean = false
 ) {
     val key: AppKey get() = AppKey(uid, pkg)
 }
@@ -44,7 +45,7 @@ internal data class NetworkPolicy(
         .put("apps", JSONArray().apply {
             apps.values.forEach { app ->
                 put(JSONObject().put("pkg", app.pkg).put("uid", app.uid).put("installedAt", app.installedAt)
-                    .put("blocked", true).put("verifiedBoot", app.verifiedBoot))
+                    .put("blocked", true).put("verifiedBoot", app.verifiedBoot).put("expert", app.expert))
             }
         }).toString()
 
@@ -63,7 +64,7 @@ internal data class NetworkPolicy(
                 val installedAt = row.optLong("installedAt")
                 val boot = row.optInt("verifiedBoot", -1)
                 if (row.optBoolean("blocked") && pkg.isNotEmpty() && uid >= 0 && installedAt > 0 && boot >= 0) {
-                    put(pkg, ManagedNetworkApp(pkg, uid, installedAt, boot))
+                    put(pkg, ManagedNetworkApp(pkg, uid, installedAt, boot, row.optBoolean("expert", false)))
                 }
             }
         }
@@ -93,7 +94,7 @@ internal class NetworkManagement(
         val service = connectedProbe() ?: return@transaction JSONObject().put("lock", "monitor")
         val result = call(service, key, if (blocked) "networkDeny" else "networkAllow", expert = expert)
             ?: return@transaction null
-        val app = verifiedApp(key, blocked, result)
+        val app = verifiedApp(key, blocked, result, expert)
         if (app != null && !save(policy.value.withRestriction(app, blocked))) result.put("policySaveFailed", true)
         result
     }
@@ -111,8 +112,8 @@ internal class NetworkManagement(
             val current = policy.value
             val app = current.apps[pkg] ?: return@transaction
             if (!current.shouldRestore(app, currentBoot) || connectedProbe() != service) return@transaction
-            val result = call(service, app.key, "networkDeny", app.installedAt)
-            val updated = result?.let { verifiedApp(app.key, true, it) }
+            val result = call(service, app.key, "networkDeny", app.installedAt, expert = app.expert)
+            val updated = result?.let { verifiedApp(app.key, true, it, app.expert) }
             val saved = when {
                 result?.optBoolean("stale") == true -> save(current.withRestriction(app, blocked = false))
                 updated != null -> save(current.withRestriction(updated, blocked = true))
@@ -131,13 +132,13 @@ internal class NetworkManagement(
         return runCatching { JSONObject(service.appAccess(pkg, key.uid, action, installedAt?.toString().orEmpty(), expert)) }.getOrNull()
     }
 
-    private fun verifiedApp(key: AppKey, blocked: Boolean, result: JSONObject): ManagedNetworkApp? {
+    private fun verifiedApp(key: AppKey, blocked: Boolean, result: JSONObject, expert: Boolean = false): ManagedNetworkApp? {
         val pkg = key.pkg ?: return null
         val installedAt = result.optLong("installedAt")
         val verifiedBoot = result.optInt("boot", -1)
         if (installedAt <= 0 || verifiedBoot < 0 || result.optString("lock").isNotEmpty() || result.optBoolean("failed") ||
             !result.has("allowed") || result.optBoolean("allowed") == blocked || blocked && !result.optBoolean("owned")) return null
-        return ManagedNetworkApp(pkg, key.uid, installedAt, verifiedBoot)
+        return ManagedNetworkApp(pkg, key.uid, installedAt, verifiedBoot, expert)
     }
 
     @SuppressLint("UseKtx") // The KTX extension discards the result of commit().

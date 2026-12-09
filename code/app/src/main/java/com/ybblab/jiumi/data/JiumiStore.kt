@@ -31,7 +31,13 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
     private val revisions = ConcurrentHashMap<String, Long>()
     private val nextRevision = AtomicLong()
     private val touched = ThreadLocal.withInitial { HashSet<String>() }
-    private val strings = HashMap<String, String>()
+    private val strings = ConcurrentHashMap<String, String>()
+
+    private fun intern(v: String): String {
+        strings[v]?.let { return it }
+        if (strings.size >= MAX_INTERNED_STRINGS) return v
+        return strings.putIfAbsent(v, v) ?: v
+    }
 
     private fun dayStart(t: Long): Long =
         Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -64,17 +70,23 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }
     }
 
-    private fun Cursor.text(i: Int): String? = if (isNull(i)) null else getString(i).let { v ->
-        synchronized(strings) { strings.getOrPut(v) { v } }
-    }
+    private fun Cursor.text(i: Int): String? = if (isNull(i)) null else intern(getString(i))
 
     /** One table's rows, a local day at a time, each with the revision it was read at. */
     private inner class DayCache<T>(private val table: String, private val read: (from: Long, until: Long) -> List<T>,
                                     private val timeOf: (T) -> Long) {
         private val days = HashMap<Long, Pair<Long, List<T>>>()
+        private var cachedZone: ZoneId = ZoneId.systemDefault()
 
         /** Rows with a time in [from, to], oldest first. */
         fun rows(from: Long, to: Long): List<T> {
+            val zone = ZoneId.systemDefault()
+            synchronized(this) {
+                if (cachedZone != zone) {
+                    days.clear()
+                    cachedZone = zone
+                }
+            }
             val now = System.currentTimeMillis()
             // Older rows are pruned, so before the cached days there is rarely anything: read directly.
             val floor = dayStart(now - CACHED_DAYS * DAY_MS)
@@ -99,8 +111,9 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }
 
         @Synchronized
-        fun dropBefore(t: Long) {
-            days.keys.removeAll { it < t }
+        fun dropBefore(before: Long, cutoff: Long) {
+            // If [before] falls inside the boundary day, drop that partial day from cache too.
+            days.keys.removeAll { it < cutoff || (before > cutoff && it == cutoff) }
         }
     }
 
@@ -183,6 +196,7 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         if (oldVersion < 9) createOpHistoryTable(db)
         if (oldVersion < 10) createPackageEventTable(db)
         if (oldVersion < 11) indexRecordTimes(db)
+        if (oldVersion < 12) indexSecondaryTables(db)
     }
 
     /** Lets [prune] find old rows of every table by time alone. */
@@ -190,6 +204,14 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         db.execSQL("CREATE INDEX call_time ON call (t)")
         db.execSQL("CREATE INDEX connection_time ON connection (t)")
         db.execSQL("CREATE INDEX process_time ON process_start (t)")
+    }
+
+    /** Lets UID-scoped op_history queries, pruning, and cross-app action timelines avoid full scans. */
+    private fun indexSecondaryTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX op_history_uid ON op_history (uid, span_from)")
+        db.execSQL("CREATE INDEX op_history_end ON op_history (span_to)")
+        db.execSQL("CREATE INDEX user_action_time ON user_action (t)")
+        db.execSQL("CREATE INDEX package_event_time ON package_event (t)")
     }
 
     /**
@@ -212,9 +234,9 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
             db.endTransaction()
         }
         val cutoff = dayStart(before)
-        listOf(accessDays, callDays, connectionDays, lookupDays).forEach { it.dropBefore(cutoff) }
+        listOf(accessDays, callDays, connectionDays, lookupDays).forEach { it.dropBefore(before, cutoff) }
         // Strings only the dropped days used are let go; the remaining days intern theirs again.
-        synchronized(strings) { strings.clear() }
+        strings.clear()
     }
 
     /** The system's long-term access counts, one row per app, operation and time slot (see [OpCount]). */
@@ -327,19 +349,29 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }
     }
 
-    fun lookups(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Lookup> =
-        lookupDays.rows(from, to).filter { (uid == null || it.uid == uid) && !exclusions.hides(it.uid) }
+    fun lookups(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Lookup> {
+        if (uid != null) {
+            if (exclusions.hides(uid)) return emptyList()
+            return readLookupsForUid(uid, from, to)
+        }
+        return lookupDays.rows(from, to).filter { !exclusions.hides(it.uid) }
+    }
 
     private fun readLookups(from: Long, until: Long): List<Lookup> = readableDatabase.rawQuery(
         "SELECT t, end_t, uid, domain, qtype, answers, rcode, count FROM dns WHERE t >= ? AND t < ? ORDER BY t",
         arrayOf(from.toString(), until.toString())
-    ).use { c ->
-        buildList {
-            while (c.moveToNext()) add(Lookup(
-                c.getLong(0), c.getLong(1), c.getInt(2), c.text(3)!!, c.getInt(4),
-                c.getString(5).split(',').filter { it.isNotEmpty() }.map { synchronized(strings) { strings.getOrPut(it) { it } } },
-                c.getInt(6), c.getInt(7)
-            ))
+    ).use(::readLookupRows)
+
+    private fun readLookupsForUid(uid: Int, from: Long, to: Long): List<Lookup> = readableDatabase.rawQuery(
+        "SELECT t, end_t, uid, domain, qtype, answers, rcode, count FROM dns WHERE uid = ? AND t >= ? AND t <= ? ORDER BY t",
+        arrayOf(uid.toString(), from.toString(), to.toString())
+    ).use(::readLookupRows)
+
+    private fun readLookupRows(c: Cursor): List<Lookup> = buildList {
+        while (c.moveToNext()) {
+            val rawAnswers = c.getString(5)
+            val answers = if (rawAnswers.isEmpty()) emptyList() else rawAnswers.split(',').filter { it.isNotEmpty() }.map(::intern)
+            add(Lookup(c.getLong(0), c.getLong(1), c.getInt(2), c.text(3)!!, c.getInt(4), answers, c.getInt(6), c.getInt(7)))
         }
     }
 
@@ -462,21 +494,31 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun connections(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Connection> =
-        connectionDays.rows(from, to).filter { (uid == null || it.uid == uid) && !exclusions.hides(it.uid) }
+    fun connections(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Connection> {
+        if (uid != null) {
+            if (exclusions.hides(uid)) return emptyList()
+            return readConnectionsForUid(uid, from, to)
+        }
+        return connectionDays.rows(from, to).filter { !exclusions.hides(it.uid) }
+    }
 
     private fun readConnections(from: Long, until: Long): List<Connection> = readableDatabase.rawQuery(
         "SELECT t, end_t, uid, proto, addr, port, count, state, screen, sent, received, sent_unattended FROM connection " +
             "WHERE t >= ? AND t < ? ORDER BY t", arrayOf(from.toString(), until.toString())
-    ).use { c ->
-        buildList {
-            while (c.moveToNext()) add(Connection(
-                c.getLong(0), c.getLong(1), c.getInt(2), c.text(3)!!, c.text(4)!!, c.getInt(5), c.getInt(6),
-                c.text(7), if (c.isNull(8)) null else c.getInt(8) == 1,
-                if (c.isNull(9)) null else c.getLong(9), if (c.isNull(10)) null else c.getLong(10),
-                if (c.isNull(11)) null else c.getLong(11)
-            ))
-        }
+    ).use(::readConnectionRows)
+
+    private fun readConnectionsForUid(uid: Int, from: Long, to: Long): List<Connection> = readableDatabase.rawQuery(
+        "SELECT t, end_t, uid, proto, addr, port, count, state, screen, sent, received, sent_unattended FROM connection " +
+            "WHERE uid = ? AND t >= ? AND t <= ? ORDER BY t", arrayOf(uid.toString(), from.toString(), to.toString())
+    ).use(::readConnectionRows)
+
+    private fun readConnectionRows(c: Cursor): List<Connection> = buildList {
+        while (c.moveToNext()) add(Connection(
+            c.getLong(0), c.getLong(1), c.getInt(2), c.text(3)!!, c.text(4)!!, c.getInt(5), c.getInt(6),
+            c.text(7), if (c.isNull(8)) null else c.getInt(8) == 1,
+            if (c.isNull(9)) null else c.getLong(9), if (c.isNull(10)) null else c.getLong(10),
+            if (c.isNull(11)) null else c.getLong(11)
+        ))
     }
 
     fun meta(key: String): Long = readableDatabase.rawQuery("SELECT value FROM meta WHERE key = ?", arrayOf(key)).use {
@@ -510,13 +552,33 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
             SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun insertAccess(db: SQLiteDatabase, a: Access): Boolean =
-        db.insertWithOnConflict("access", null, ContentValues().apply {
-            touch("access", a.t)
+    fun insertAccess(db: SQLiteDatabase, a: Access): Boolean {
+        touch("access", a.t)
+        val inserted = db.insertWithOnConflict("access", null, ContentValues().apply {
             put("t", a.t); put("end_t", a.end); put("op", a.op); put("uid", a.uid); put("pkg", a.pkg); put("attr", a.attr)
             put("count", a.count); put("state", a.state); put("screen", a.screen?.let { if (it) 1 else 0 })
             put("result", a.result); put("proxied", if (a.proxied) 1 else 0); put("source", a.source)
         }, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        if (inserted || a.source != "system") return inserted
+        // System discrete history can refine an existing minute-bucketed row with a longer duration or higher count.
+        val updated = db.compileStatement(
+            "UPDATE access SET end_t = MAX(end_t, ?), count = MAX(count, ?) " +
+                "WHERE t = ? AND op = ? AND uid = ? AND IFNULL(pkg, '') = ? AND IFNULL(attr, '') = ? AND source = 'system' " +
+                "AND (end_t < ? OR count < ?)"
+        ).use { stmt ->
+            stmt.bindLong(1, a.end)
+            stmt.bindLong(2, a.count.toLong())
+            stmt.bindLong(3, a.t)
+            stmt.bindString(4, a.op)
+            stmt.bindLong(5, a.uid.toLong())
+            stmt.bindString(6, a.pkg.orEmpty())
+            stmt.bindString(7, a.attr.orEmpty())
+            stmt.bindLong(8, a.end)
+            stmt.bindLong(9, a.count.toLong())
+            stmt.executeUpdateDelete()
+        }
+        return updated > 0
+    }
 
     /** Closes the newest open session of the same operation and caller. */
     fun closeSession(db: SQLiteDatabase, source: String, op: String, uid: Int, pkg: String?, attr: String?, end: Long) {
@@ -541,19 +603,27 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
-    fun calls(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Call> =
-        callDays.rows(from, to).filter { (uid == null || it.uid == uid) && !exclusions.hidesProcess(it.uid, it.process) }
+    fun calls(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null): List<Call> {
+        val rows = if (uid != null) readCallsForUid(uid, from, to) else callDays.rows(from, to)
+        return rows.filterNot { exclusions.hidesProcess(it.uid, it.process) }
+    }
 
     private fun readCalls(from: Long, until: Long): List<Call> = readableDatabase.rawQuery(
         "SELECT t, end_t, uid, pid, process, iface, method, count, state, screen, thread FROM call WHERE t >= ? AND t < ? ORDER BY t",
         arrayOf(from.toString(), until.toString())
-    ).use { c ->
-        buildList {
-            while (c.moveToNext()) add(Call(
-                c.getLong(0), c.getLong(1), c.getInt(2), c.getInt(3), c.text(4), c.text(5)!!, c.text(6)!!,
-                c.getInt(7), c.text(8), if (c.isNull(9)) null else c.getInt(9) == 1, c.text(10)
-            ))
-        }
+    ).use(::readCallRows)
+
+    private fun readCallsForUid(uid: Int, from: Long, to: Long): List<Call> = readableDatabase.rawQuery(
+        "SELECT t, end_t, uid, pid, process, iface, method, count, state, screen, thread FROM call " +
+            "WHERE uid = ? AND t >= ? AND t <= ? ORDER BY t",
+        arrayOf(uid.toString(), from.toString(), to.toString())
+    ).use(::readCallRows)
+
+    private fun readCallRows(c: Cursor): List<Call> = buildList {
+        while (c.moveToNext()) add(Call(
+            c.getLong(0), c.getLong(1), c.getInt(2), c.getInt(3), c.text(4), c.text(5)!!, c.text(6)!!,
+            c.getInt(7), c.text(8), if (c.isNull(9)) null else c.getInt(9) == 1, c.text(10)
+        ))
     }
 
     fun insertProcess(db: SQLiteDatabase, p: ProcessStart) {
@@ -570,8 +640,9 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
      */
     fun accesses(from: Long, to: Long = Long.MAX_VALUE, uid: Int? = null, activeOnlyOps: Set<String> = emptySet()): List<Access> {
         val (lo, hi) = SystemRecord.monitorWindow(from, to)
-        val allowed = accessDays.rows(lo - LONGEST_MONITOR_ROW_MS, hi)
-            .filter { (uid == null || it.uid == uid) && !exclusions.hides(it.uid, it.pkg) }
+        val rows = if (uid != null) readAccessesForUid(uid, lo - LONGEST_MONITOR_ROW_MS, hi)
+        else accessDays.rows(lo - LONGEST_MONITOR_ROW_MS, hi)
+        val allowed = rows.filterNot { exclusions.hides(it.uid, it.pkg) }
         val monitor = allowed.filter {
             it.source != "system" && maxOf(it.t, it.end) >= lo && (it.op !in activeOnlyOps || it.source == "active")
         }
@@ -583,13 +654,19 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
             // Rows of an earlier import are left out.
             " AND source != 'history' ORDER BY t",
         arrayOf(from.toString(), until.toString())
-    ).use { c ->
-        buildList {
-            while (c.moveToNext()) add(Access(
-                c.getLong(0), c.getLong(1), c.text(2)!!, c.getInt(3), c.text(4), c.text(5), c.getInt(6),
-                c.text(7), if (c.isNull(8)) null else c.getInt(8) == 1, c.getInt(9), c.getInt(10) == 1, c.text(11)!!
-            ))
-        }
+    ).use(::readAccessRows)
+
+    private fun readAccessesForUid(uid: Int, from: Long, to: Long): List<Access> = readableDatabase.rawQuery(
+        "SELECT t, end_t, op, uid, pkg, attr, count, state, screen, result, proxied, source FROM access " +
+            "WHERE uid = ? AND t >= ? AND t <= ? AND source != 'history' ORDER BY t",
+        arrayOf(uid.toString(), from.toString(), to.toString())
+    ).use(::readAccessRows)
+
+    private fun readAccessRows(c: Cursor): List<Access> = buildList {
+        while (c.moveToNext()) add(Access(
+            c.getLong(0), c.getLong(1), c.text(2)!!, c.getInt(3), c.text(4), c.text(5), c.getInt(6),
+            c.text(7), if (c.isNull(8)) null else c.getInt(8) == 1, c.getInt(9), c.getInt(10) == 1, c.text(11)!!
+        ))
     }
 
     /** Process starts in [from, to], of [uid] or of every uid. */
@@ -631,7 +708,8 @@ class JiumiStore(context: Context, private val exclusionState: StateFlow<Monitor
             ?: exclusions.hidesProcess(uid, process)
 
     private companion object {
-        const val VERSION = 11
+        const val VERSION = 12
+        const val MAX_INTERNED_STRINGS = 20_000
         /** How far before a range the monitor's rows are read for one that still covers its start. */
         const val LONGEST_MONITOR_ROW_MS = 24 * 60 * 60_000L
         const val DAY_MS = 24 * 60 * 60_000L

@@ -35,7 +35,7 @@ import java.util.Locale
 
 /** Choose a range, then where to save: the record of that range as a zip of CSV files (see LogExport). */
 @Composable
-fun ExportScreen(controller: MonitorController, labels: AppLabels, onBack: () -> Unit) {
+fun ExportScreen(controller: MonitorController, labels: AppLabels, onBack: () -> Unit, only: com.ybblab.jiumi.data.AppKey? = null) {
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -53,15 +53,21 @@ fun ExportScreen(controller: MonitorController, labels: AppLabels, onBack: () ->
         busy = true
         outcome = null
         scope.launch {
-            outcome = controller.export(uri, if (choice == ALL) null else Range.valueOf(choice), readme, labels::label) { prefix, id ->
+            outcome = controller.export(uri, if (choice == ALL) null else Range.valueOf(choice), readme, labels::label, { prefix, id ->
                 resourceText(context, prefix, id)
-            }
+            }, only)
             busy = false
         }
     }
 
-    SubScreen(stringResource(R.string.settings_export), onBack) { padding ->
+    SubScreen(stringResource(if (only == null) R.string.settings_export else R.string.export_app), onBack) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).selectableGroup(), contentPadding = PaddingValues(16.dp)) {
+            only?.let { app ->
+                item {
+                    Text(labels.label(app), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+                }
+            }
             item {
                 Card {
                     choices.forEachIndexed { index, value ->
@@ -76,8 +82,13 @@ fun ExportScreen(controller: MonitorController, labels: AppLabels, onBack: () ->
             item {
                 PrimaryButton(stringResource(R.string.action_export), busy = busy) {
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                    save.launch("jiumi-$stamp-${choice.lowercase()}.zip")
+                    val app = only?.pkg?.let { "-$it" }.orEmpty()
+                    save.launch("jiumi$app-$stamp-${choice.lowercase()}.zip")
                 }
+            }
+            item {
+                Text(stringResource(R.string.export_ai_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
             }
             outcome?.let { ok ->
                 item {

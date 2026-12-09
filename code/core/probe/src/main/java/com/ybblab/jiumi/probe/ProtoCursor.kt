@@ -19,18 +19,28 @@ internal class ProtoCursor(private val data: ByteArray, from: Int, private val t
     fun next(): Boolean {
         if (position >= to) return false
         val key = varint()
-        field = (key ushr 3).toInt()
+        val fieldNumber = key ushr 3
+        require(fieldNumber in 1L..Int.MAX_VALUE.toLong()) { "invalid field number" }
+        field = fieldNumber.toInt()
         val type = (key and 7).toInt()
         isMessage = type == 2
+        value = 0L
         when (type) {
             0 -> value = varint()
-            1 -> position += 8
-            5 -> position += 4
+            1 -> {
+                require(to - position >= 8) { "truncated trace" }
+                position += 8
+            }
+            5 -> {
+                require(to - position >= 4) { "truncated trace" }
+                position += 4
+            }
             2 -> {
-                val length = varint().toInt()
+                val rawLength = varint()
+                require(rawLength in 0L..(to - position).toLong()) { "truncated trace" }
+                val length = rawLength.toInt()
                 start = position
                 end = position + length
-                require(length >= 0 && end <= to) { "truncated trace" }
                 position = end
             }
             else -> throw IllegalArgumentException("unsupported wire type $type")
@@ -42,20 +52,26 @@ internal class ProtoCursor(private val data: ByteArray, from: Int, private val t
 
     /** Sum of a packed repeated varint field. */
     fun sumPacked(): Long {
-        val saved = position
-        position = start
+        val savedPos = position
+        val savedTo = to
         var sum = 0L
-        while (position < end) sum += varint()
-        position = saved
+        position = start
+        try {
+            while (position < end) sum += varint(end)
+        } finally {
+            position = savedPos
+        }
         return sum
     }
 
     fun text(limit: Int = Int.MAX_VALUE) = String(data, start, minOf(end - start, limit), Charsets.UTF_8)
 
-    private fun varint(): Long {
+    private fun varint(limit: Int = to): Long {
         var result = 0L
         var shift = 0
         while (true) {
+            require(position < limit) { "truncated trace" }
+            require(shift < 64) { "malformed varint" }
             val b = data[position++].toInt() and 0xff
             result = result or ((b and 0x7f).toLong() shl shift)
             if (b < 0x80) return result

@@ -59,7 +59,7 @@ internal class PackageDump(
             val sharedUsers = lines.section { it == "Shared users:" }.orEmpty()
             val sharedUser = sharedUsers.map(String::trim).filter { it.startsWith("SharedUser [") }
                 .mapNotNull { header -> sharedUsers.section { it == header } }
-                .singleOrNull { section -> section.any { it.trim() == "appId=$appId" } }
+                .singleOrNull { section -> section.any { val l = it.trim(); l == "appId=$appId" || l == "userId=$appId" } }
             val runtimeUser = if (sharedUser == null) packageUser else sharedUser.section { it == "User $user:" }.orEmpty()
             val requested = packageBlock.section { it == "requested permissions:" }.orEmpty()
                 .map(String::trim).filter(permissionName::matches).distinct()
@@ -83,6 +83,55 @@ internal class PackageDump(
             return subList(start + 1, size).takeWhile { line ->
                 line.isBlank() || line.indexOfFirst { !it.isWhitespace() } > indent
             }
+        }
+
+        /**
+         * For each package of the full dump, the runtime permissions granted to [user] that only the
+         * system may take back: fixed by the system or a policy ("fixed"), or granted with a role
+         * ("role"), which expert mode may take back. Shared-UID grants are listed elsewhere and left out.
+         */
+        fun lockedGrants(dump: String, user: Int): Pair<Map<String, Set<String>>, Map<String, Set<String>>> {
+            val fixed = HashMap<String, MutableSet<String>>()
+            val role = HashMap<String, MutableSet<String>>()
+            var packages = false
+            var pkg: String? = null
+            var userIndent = -1
+            for (line in dump.lineSequence()) {
+                val t = line.trim()
+                if (t.isEmpty()) continue
+                val indent = line.indexOfFirst { !it.isWhitespace() }
+                if (indent == 0) {
+                    packages = t == "Packages:"
+                    pkg = null
+                    userIndent = -1
+                    continue
+                }
+                if (!packages) continue
+                if (t.startsWith("Package [")) {
+                    pkg = t.substringAfter('[').substringBefore(']')
+                    userIndent = -1
+                    continue
+                }
+                val name = pkg ?: continue
+                val m = userLine.matchEntire(t)
+                if (m != null) {
+                    userIndent = if (m.groupValues[1].toIntOrNull() == user && m.groupValues[2] == "true") indent else -1
+                    continue
+                }
+                if (userIndent < 0) continue
+                if (indent <= userIndent) {
+                    userIndent = -1
+                    continue
+                }
+                val (permission, allowed, flags) = grantLine.matchEntire(t)?.destructured ?: continue
+                if (allowed != "true") continue
+                val set = flags.split('|').map(String::trim).toSet()
+                when {
+                    "SYSTEM_FIXED" in set || "POLICY_FIXED" in set -> fixed.getOrPut(name) { mutableSetOf() } += permission
+                    "GRANTED_BY_ROLE" in set -> role.getOrPut(name) { mutableSetOf() } += permission
+                }
+            }
+            return fixed to role
         }
 
         /** Activity Manager filters this dump by package membership, including custom process names. */

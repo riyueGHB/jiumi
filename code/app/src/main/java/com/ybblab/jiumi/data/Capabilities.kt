@@ -1,0 +1,284 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.jiumi.data
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Process
+import com.ybblab.jiumi.MonitorController
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * A kind of access looked at across every app: a group of runtime permissions, a special access the
+ * system keeps as an app op, the battery-optimization exemption, or an enabled accessibility service
+ * or notification listener. Only what Android reports is counted; nothing is inferred.
+ */
+enum class CapabilityKind { PERMISSIONS, OP, NETWORK, BATTERY, BOOT, ACCESSIBILITY, LISTENER }
+
+/** Where the Access tab lists a capability. */
+enum class CapabilitySection { COMMON, BACKGROUND, SPECIAL, SYSTEM }
+
+/**
+ * [key] names its texts (cap_<key>, cap_<key>_desc). [defaultAllow]: an op every app has unless it
+ * is turned off, listed for the apps that can be opened, as those are the ones a person uses.
+ */
+data class CapabilityDef(
+    val id: String, val kind: CapabilityKind, val key: String, val section: CapabilitySection,
+    val group: String? = null, val op: String? = null, val defaultAllow: Boolean = false
+) {
+    /** Whether Jiumi can turn it off (and back on); the others are only listed. */
+    val editable: Boolean get() = kind in setOf(CapabilityKind.PERMISSIONS, CapabilityKind.OP, CapabilityKind.NETWORK, CapabilityKind.BATTERY)
+}
+
+/**
+ * One app that asks for a capability: holding it now, turned off from here (and still off), or, for
+ * a permission group, asking for it without being granted it.
+ */
+data class CapabilityHolder(
+    val key: AppKey,
+    val holding: Boolean,
+    /** Turned off from here and still off: the switch may turn it back on. */
+    val owned: Boolean,
+    /** Part of the phone rather than added by the user. */
+    val preinstalled: Boolean,
+    /** Only Android may change this one: fixed by the system or a policy, the phone's own exemptions, and the like. */
+    val fixed: Boolean = false,
+    /** The permissions of the group (or the one permission looked at) that the app holds now. */
+    val granted: List<String> = emptyList(),
+    /** The ones turned off from here and still off. */
+    val ownedNames: List<String> = emptyList(),
+    /** The granted ones a switch may turn off: those the system does not hold on to. */
+    val changeable: List<String> = granted
+)
+
+/**
+ * What the special access lists say, as the monitor read them; each is null when it could not be read,
+ * so an unreadable list is never shown as empty.
+ */
+data class ReportedAccess(
+    /** Apps with each op set to allow. */
+    val ops: Map<String, Set<String>>,
+    /** Apps with each op set off (ignore or deny); the others follow the permission behind it. */
+    val opsOff: Map<String, Set<String>> = emptyMap(),
+    val batteryUser: Set<String>?,
+    val batterySystem: Set<String>,
+    val accessibility: Set<String>?,
+    val listeners: Set<String>?,
+    /** Runtime permissions fixed by the system or a policy, per package. */
+    val fixedGrants: Map<String, Set<String>> = emptyMap(),
+    /** Runtime permissions granted with a role (default SMS app, dialer and so on), per package. */
+    val roleGrants: Map<String, Set<String>> = emptyMap()
+) {
+    companion object {
+        fun parse(json: JSONObject): ReportedAccess {
+            fun set(a: JSONArray?) = a?.let { List(it.length(), it::getString).toSet() }
+            fun map(o: JSONObject?) = o?.keys()?.asSequence()?.associateWith { set(o.optJSONArray(it)).orEmpty() }.orEmpty()
+            return ReportedAccess(map(json.optJSONObject("ops")), map(json.optJSONObject("opsOff")),
+                set(json.optJSONArray("batteryUser")), set(json.optJSONArray("batterySystem")).orEmpty(),
+                set(json.optJSONArray("accessibility")), set(json.optJSONArray("listeners")),
+                map(json.optJSONObject("fixed")), map(json.optJSONObject("role")))
+        }
+    }
+}
+
+/**
+ * Everything the access pages show, read at once and then kept: the installed packages with their
+ * permissions, the special access lists ([reported], null while the monitor is not running), and what
+ * was changed from here. A change made from these pages updates the one app in place.
+ */
+data class AccessSnapshot(
+    val packages: Map<String, PackageInfo>,
+    val groups: Map<String, String>,
+    val reported: ReportedAccess?,
+    val changes: MonitorController.Changes,
+    /** Apps with an icon to open them. */
+    val launchable: Set<String> = emptySet(),
+    /** Expert mode lets grants made with a role be taken back. */
+    val expert: Boolean = false
+) {
+    private val ownedByPkg = changes.apps.associateBy { it.key.pkg }
+
+    fun owned(pkg: String): MonitorController.ChangedApp? = ownedByPkg[pkg]
+
+    /** The permissions of [group] some app asks for, in the order the rules list them. */
+    fun requested(group: String): List<String> =
+        packages.values.flatMap { it.requestedPermissions.orEmpty().asList() }.filter { groups[it] == group }.distinct()
+
+    fun holders(def: CapabilityDef, permission: String? = null): List<CapabilityHolder>? =
+        Capabilities.holders(def, this, permission)
+
+    fun withPackage(info: PackageInfo): AccessSnapshot = copy(packages = packages + (info.packageName to info))
+
+    /** [change] applied to the app's entry among the changes, keeping its place; an entry left empty is dropped. */
+    fun withChange(key: AppKey, change: (MonitorController.ChangedApp) -> MonitorController.ChangedApp): AccessSnapshot {
+        val pkg = key.pkg ?: return this
+        val apps = changes.apps.toMutableList()
+        val index = apps.indexOfFirst { it.key.pkg == pkg }
+        val updated = change(if (index >= 0) apps[index] else MonitorController.ChangedApp(key))
+        when {
+            index >= 0 && updated.empty -> apps.removeAt(index)
+            index >= 0 -> apps[index] = updated
+            !updated.empty -> apps += updated
+        }
+        return copy(changes = changes.copy(apps = apps))
+    }
+}
+
+object Capabilities {
+    val permissionGroups = listOf("location", "camera", "microphone", "contacts", "media", "phone", "messages", "calendar",
+        "nearby", "notifications", "health")
+
+    private fun op(op: String, key: String, section: CapabilitySection, defaultAllow: Boolean = false) =
+        CapabilityDef("op:$op", CapabilityKind.OP, key, section, op = op, defaultAllow = defaultAllow)
+
+    val all: List<CapabilityDef> =
+        permissionGroups.map { CapabilityDef("group:$it", CapabilityKind.PERMISSIONS, it, CapabilitySection.COMMON, group = it) } +
+        listOf(
+            op("READ_CLIPBOARD", "clipboard", CapabilitySection.COMMON, defaultAllow = true),
+            CapabilityDef("network", CapabilityKind.NETWORK, "network", CapabilitySection.BACKGROUND),
+            op("RUN_ANY_IN_BACKGROUND", "background", CapabilitySection.BACKGROUND, defaultAllow = true),
+            CapabilityDef("battery", CapabilityKind.BATTERY, "battery", CapabilitySection.BACKGROUND),
+            op("SCHEDULE_EXACT_ALARM", "exact_alarm", CapabilitySection.BACKGROUND),
+            CapabilityDef("boot", CapabilityKind.BOOT, "boot", CapabilitySection.BACKGROUND),
+            op("SYSTEM_ALERT_WINDOW", "overlay", CapabilitySection.SPECIAL),
+            op("REQUEST_INSTALL_PACKAGES", "install_apps", CapabilitySection.SPECIAL),
+            op("MANAGE_EXTERNAL_STORAGE", "all_files", CapabilitySection.SPECIAL),
+            op("GET_USAGE_STATS", "usage_stats", CapabilitySection.SPECIAL),
+            op("WRITE_SETTINGS", "write_settings", CapabilitySection.SPECIAL),
+            op("USE_FULL_SCREEN_INTENT", "full_screen", CapabilitySection.SPECIAL),
+            CapabilityDef("accessibility", CapabilityKind.ACCESSIBILITY, "accessibility", CapabilitySection.SYSTEM),
+            CapabilityDef("listeners", CapabilityKind.LISTENER, "listeners", CapabilitySection.SYSTEM)
+        )
+
+    /** The ops the monitor is asked about. */
+    val ops: List<String> = all.mapNotNull { it.op }
+
+    /**
+     * The permission behind each op. An op left at its default follows it, as Android itself decides:
+     * an app holds the access when the op is set to allow, or when it holds the permission and the op
+     * was not set off.
+     */
+    val opPermissions = mapOf(
+        "SYSTEM_ALERT_WINDOW" to "android.permission.SYSTEM_ALERT_WINDOW",
+        "REQUEST_INSTALL_PACKAGES" to "android.permission.REQUEST_INSTALL_PACKAGES",
+        "MANAGE_EXTERNAL_STORAGE" to "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "GET_USAGE_STATS" to "android.permission.PACKAGE_USAGE_STATS",
+        "WRITE_SETTINGS" to "android.permission.WRITE_SETTINGS",
+        "SCHEDULE_EXACT_ALARM" to "android.permission.SCHEDULE_EXACT_ALARM",
+        "USE_FULL_SCREEN_INTENT" to "android.permission.USE_FULL_SCREEN_INTENT"
+    )
+
+    /** Exact alarms also come with this permission, which no switch takes away. */
+    const val USE_EXACT_ALARM = "android.permission.USE_EXACT_ALARM"
+    const val INTERNET = "android.permission.INTERNET"
+    const val BOOT = "android.permission.RECEIVE_BOOT_COMPLETED"
+
+    /** Whether [info] holds the permission behind [op] by default, and so the op unless it was set off. */
+    fun holdsByDefault(info: PackageInfo?, op: String): Boolean {
+        val permission = opPermissions[op] ?: return false
+        return info != null && granted(info) { it == permission }.isNotEmpty()
+    }
+
+    fun of(id: String): CapabilityDef? = all.firstOrNull { it.id == id }
+
+    /** Permission name to group, from rules/permission_groups.json. */
+    fun groupsOf(context: Context): Map<String, String> = runCatching {
+        val rules = JSONObject(context.assets.open("rules/permission_groups.json").bufferedReader().use { it.readText() })
+        buildMap { for (g in rules.keys()) rules.getJSONArray(g).let { a -> repeat(a.length()) { put(a.getString(it), g) } } }
+    }.getOrDefault(emptyMap())
+
+    /** The installed apps with their requested permissions, as this app may see them; itself and the platform left out. */
+    fun installed(context: Context): List<PackageInfo> = runCatching {
+        context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+    }.getOrDefault(emptyList()).filter { counted(context, it) }
+
+    fun counted(context: Context, info: PackageInfo): Boolean {
+        val uid = info.applicationInfo?.uid ?: -1
+        return info.packageName != context.packageName && uid % 100_000 >= Process.FIRST_APPLICATION_UID
+    }
+
+    /** The permissions among [names] that [info] asks for and holds now. */
+    fun granted(info: PackageInfo, names: (String) -> Boolean): List<String> {
+        val requested = info.requestedPermissions ?: return emptyList()
+        val flags = info.requestedPermissionsFlags ?: return emptyList()
+        return requested.indices.filter { i ->
+            names(requested[i]) && (flags.getOrNull(i) ?: 0) and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
+        }.map { requested[it] }
+    }
+
+    fun preinstalled(info: PackageInfo?): Boolean = (info?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM != 0
+
+    /**
+     * Who asks for [def] in [snapshot]: for a permission group every app that requests one of its
+     * permissions (only [permission], when given), else the apps the monitor lists, plus those turned
+     * off from here. Null when the list could not be read. In package order; the pages order them.
+     */
+    fun holders(def: CapabilityDef, snapshot: AccessSnapshot, permission: String? = null): List<CapabilityHolder>? {
+        val packages = snapshot.packages
+        fun key(pkg: String) = AppKey(packages[pkg]?.applicationInfo?.uid ?: -1, pkg)
+        val reported = snapshot.reported
+        return when (def.kind) {
+            CapabilityKind.PERMISSIONS -> {
+                val group = def.group ?: return null
+                val inScope: (String) -> Boolean =
+                    if (permission != null) { name -> name == permission } else { name -> snapshot.groups[name] == group }
+                packages.values.mapNotNull { info ->
+                    val pkg = info.packageName
+                    if (info.requestedPermissions.orEmpty().none(inScope)) return@mapNotNull null
+                    val granted = granted(info, inScope)
+                    val owned = snapshot.owned(pkg)?.permissions.orEmpty().filter(inScope)
+                    // What the system holds on to stays; a switch only turns off the rest.
+                    val locked = reported?.fixedGrants?.get(pkg).orEmpty() +
+                        (if (snapshot.expert) emptySet() else reported?.roleGrants?.get(pkg).orEmpty())
+                    val changeable = granted.filterNot { it in locked }
+                    CapabilityHolder(key(pkg), granted.isNotEmpty(), owned.isNotEmpty() && granted.isEmpty(), preinstalled(info),
+                        fixed = granted.isNotEmpty() && changeable.isEmpty(), granted = granted, ownedNames = owned,
+                        changeable = changeable)
+                }
+            }
+            CapabilityKind.OP -> {
+                val op = def.op ?: return null
+                val allowed = reported?.ops?.get(op) ?: return null
+                val off = reported.opsOff[op].orEmpty()
+                val owned = snapshot.changes.apps.filter { op in it.ops }.mapNotNull { it.key.pkg }.toSet()
+                packages.mapNotNull { (pkg, info) ->
+                    val always = op == "SCHEDULE_EXACT_ALARM" && granted(info) { it == USE_EXACT_ALARM }.isNotEmpty()
+                    val holding = if (def.defaultAllow) pkg !in off
+                        else pkg in allowed || always || pkg !in off && holdsByDefault(info, op)
+                    val listed = if (def.defaultAllow) pkg in snapshot.launchable || pkg in owned || pkg in off else holding || pkg in owned
+                    if (!listed) null
+                    else CapabilityHolder(key(pkg), holding, pkg in owned && !holding, preinstalled(info), fixed = always)
+                }
+            }
+            CapabilityKind.NETWORK -> packages.values.mapNotNull { info ->
+                val pkg = info.packageName
+                if (info.requestedPermissions.orEmpty().none { it == INTERNET }) return@mapNotNull null
+                val off = snapshot.owned(pkg)?.network == true
+                CapabilityHolder(key(pkg), !off, off, preinstalled(info))
+            }
+            CapabilityKind.BOOT -> packages.values.mapNotNull { info ->
+                if (granted(info) { it == BOOT }.isEmpty()) null
+                else CapabilityHolder(key(info.packageName), holding = true, owned = false, preinstalled(info))
+            }
+            CapabilityKind.BATTERY -> {
+                val user = reported?.batteryUser ?: return null
+                val system = reported.batterySystem
+                val owned = snapshot.changes.apps.filter { it.battery }.mapNotNull { it.key.pkg }.toSet()
+                packages.keys.filter { it in user || it in system || it in owned }.map {
+                    CapabilityHolder(key(it), it in user || it in system, it in owned && it !in user, preinstalled(packages[it]),
+                        fixed = it in system)
+                }
+            }
+            CapabilityKind.ACCESSIBILITY, CapabilityKind.LISTENER -> {
+                val listed = (if (def.kind == CapabilityKind.ACCESSIBILITY) reported?.accessibility else reported?.listeners)
+                    ?: return null
+                // Listed whether or not this app can see the package, so none goes uncounted.
+                listed.sorted().map { CapabilityHolder(key(it), holding = true, owned = false, preinstalled(packages[it]), fixed = true) }
+            }
+        }
+    }
+}
