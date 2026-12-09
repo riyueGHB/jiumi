@@ -34,6 +34,19 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
     private var polls: AccessPolls? = null
     private var projectionOp: String? = null
     private var projection = ProjectionPoll()
+    private val getPackagesForOpsMethod by lazy {
+        AppOpsManager::class.java.getMethod("getPackagesForOps", Array<String>::class.java)
+    }
+    private val strOpToOpMethod by lazy {
+        AppOpsManager::class.java.getMethod("strOpToOp", String::class.java)
+    }
+    private val opToPublicNameMethod by lazy {
+        AppOpsManager::class.java.getMethod("opToPublicName", Int::class.javaPrimitiveType)
+    }
+    private var packageOpsMethods: Triple<java.lang.reflect.Method, java.lang.reflect.Method, java.lang.reflect.Method>? = null
+    private var opEntryMethods: Pair<java.lang.reflect.Method, java.lang.reflect.Method>? = null
+    private var attributedMethods: Array<java.lang.reflect.Method>? = null
+
     private val pollProjection = object : Runnable {
         override fun run() {
             val op = projectionOp ?: return
@@ -46,6 +59,7 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
                     }
                 }
             }.onFailure { ProbeMain.log("projection poll failed: ${it.javaClass.simpleName}") }
+            // A projection may start and stop soon after wake, before another idle poll would run.
             handler.postDelayed(this, POLL_MS)
         }
     }
@@ -171,25 +185,42 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
 
     /** Every app's entries for the polled operations, one per attribution tag. */
     private fun readSnapshot(): List<AccessPolls.Entry> {
-        val forOps = AppOpsManager::class.java.getMethod("getPackagesForOps", Array<String>::class.java)
-        val packages = forOps.invoke(appOps, polledOps) as? List<*> ?: return emptyList()
+        val packages = getPackagesForOpsMethod.invoke(appOps, polledOps) as? List<*> ?: return emptyList()
         val flagsArg = Int::class.javaPrimitiveType
         val entries = ArrayList<AccessPolls.Entry>()
         for (p in packages) {
             val packageOps = p ?: continue
-            val type = packageOps.javaClass
-            val uid = type.getMethod("getUid").invoke(packageOps) as Int
-            val pkg = type.getMethod("getPackageName").invoke(packageOps) as String?
-            for (opEntry in type.getMethod("getOps").invoke(packageOps) as List<*>) {
+            val (getUid, getPackageName, getOps) = packageOpsMethods ?: run {
+                val type = packageOps.javaClass
+                Triple(type.getMethod("getUid"), type.getMethod("getPackageName"), type.getMethod("getOps"))
+                    .also { packageOpsMethods = it }
+            }
+            val uid = getUid.invoke(packageOps) as Int
+            val pkg = getPackageName.invoke(packageOps) as String?
+            for (opEntry in getOps.invoke(packageOps) as List<*>) {
                 val entry = opEntry ?: continue
-                val op = entry.javaClass.getMethod("getOpStr").invoke(entry) as String
-                val attributed = entry.javaClass.getMethod("getAttributedOpEntries").invoke(entry) as Map<*, *>
+                val (getOpStr, getAttributed) = opEntryMethods ?: run {
+                    val type = entry.javaClass
+                    (type.getMethod("getOpStr") to type.getMethod("getAttributedOpEntries"))
+                        .also { opEntryMethods = it }
+                }
+                val op = getOpStr.invoke(entry) as String
+                val attributed = getAttributed.invoke(entry) as Map<*, *>
                 for ((tag, a) in attributed) {
                     val attributedEntry = a ?: continue
-                    val t = attributedEntry.javaClass
-                    val access = t.getMethod("getLastAccessTime", flagsArg)
-                    val reject = t.getMethod("getLastRejectTime", flagsArg)
-                    val duration = t.getMethod("getLastDuration", flagsArg)
+                    val methods = attributedMethods ?: run {
+                        val t = attributedEntry.javaClass
+                        arrayOf(
+                            t.getMethod("getLastAccessTime", flagsArg),
+                            t.getMethod("getLastRejectTime", flagsArg),
+                            t.getMethod("getLastDuration", flagsArg),
+                            t.getMethod("isRunning")
+                        ).also { attributedMethods = it }
+                    }
+                    val access = methods[0]
+                    val reject = methods[1]
+                    val duration = methods[2]
+                    val isRunning = methods[3]
                     fun times(flags: Int) = AccessPolls.Times(
                         access.invoke(attributedEntry, flags) as Long,
                         reject.invoke(attributedEntry, flags) as Long,
@@ -197,7 +228,7 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
                     )
                     entries += AccessPolls.Entry(op, uid, pkg, tag as String?,
                         times(AccessPolls.SELF_FLAGS), times(AccessPolls.PROXIED_FLAGS),
-                        t.getMethod("isRunning").invoke(attributedEntry) as Boolean)
+                        isRunning.invoke(attributedEntry) as Boolean)
                 }
             }
         }
@@ -241,11 +272,9 @@ internal class AccessWatcher(context: Context, private val spool: EventSpool, pr
     private fun record(event: JSONObject) = runCatching { spool.append(event) }
         .onFailure { ProbeMain.log("spool write failed: ${it.javaClass.simpleName}") }
 
-    private fun opCode(op: String): Int =
-        AppOpsManager::class.java.getMethod("strOpToOp", String::class.java).invoke(null, op) as Int
+    private fun opCode(op: String): Int = strOpToOpMethod.invoke(null, op) as Int
 
-    private fun opName(code: Int): String =
-        AppOpsManager::class.java.getMethod("opToPublicName", Int::class.javaPrimitiveType).invoke(null, code) as String
+    private fun opName(code: Int): String = opToPublicNameMethod.invoke(null, code) as String
 
     private fun proxy(type: Class<*>, onCall: (Array<Any?>) -> Unit): Any =
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->

@@ -13,6 +13,7 @@ import java.util.Locale
 internal object DumpText {
     private val platformOp = Regex("^[A-Z][A-Z0-9_]*$")
     private val makerOp = Regex("^([A-Za-z][A-Za-z0-9_]*)\\((\\d+)\\)$")
+    private val appUid = Regex("^u(\\d+)a(\\d+)$")
 
     /** [line] trimmed, with every decimal digit written as 0-9. */
     fun normalize(line: String): String {
@@ -48,7 +49,7 @@ internal object DumpText {
     fun uid(text: String): Int {
         val t = text.removeSuffix(":").substringBefore(' ').trim()
         t.toIntOrNull()?.let { return it }
-        val m = Regex("^u(\\d+)a(\\d+)$").find(t) ?: return -1
+        val m = appUid.find(t) ?: return -1
         return m.groupValues[1].toInt() * 100_000 + 10_000 + m.groupValues[2].toInt()
     }
 

@@ -62,6 +62,7 @@ interface IProbeService {
     /**
      * Reads or changes a single installed app’s access. Returns verified state and operation results.
      * [expert] lets through changes that reach past the one app; the result names each in "warn".
+     * For "deny" and "allow", [permission] may name several permissions, comma-separated.
      */
     String appAccess(String packageName, int uid, String action, String permission, boolean expert);
     /** JSON array of the app's recorded network restrictions for the calling user. */
@@ -72,4 +73,16 @@ interface IProbeService {
      * known; {} when the state could not be read.
      */
     String packageState(String packageName, boolean checkRunning);
+    /**
+     * Changes made through appAccess that are still in effect, each read back: JSON array of
+     * {"pkg","uid","installedAt","permissions"?:[names],"ops"?:[ops],"bucket"?:true,"battery"?:true}.
+     */
+    String ownedChanges();
+    /**
+     * Which apps hold special access for the calling user. ops is a comma-separated list of app ops.
+     * JSON {"ops":{op:[pkg set to allow]},"opsOff":{op:[pkg set to ignore or deny]},"batteryUser":[pkg],"batterySystem":[pkg],"accessibility":[pkg],"listeners":[pkg],
+     * "fixed":{pkg:[permission fixed by the system or a policy]},"role":{pkg:[permission granted with a role]}};
+     * a list that could not be read is left out.
+     */
+    String capabilities(String ops);
 }

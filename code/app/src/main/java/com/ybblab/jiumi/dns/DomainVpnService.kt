@@ -60,8 +60,8 @@ class DomainVpnService : VpnService() {
     private lateinit var connectivity: ConnectivityManager
     /** The networks the phone is on, apart from VPNs, with what the system says of each. */
     private val networks = java.util.concurrent.ConcurrentHashMap<Network, Pair<NetworkCapabilities?, LinkProperties?>>()
-    @Volatile private var upstream: Network? = null
-    @Volatile private var servers: List<InetAddress> = emptyList()
+    private data class Upstream(val network: Network? = null, val servers: List<InetAddress> = emptyList())
+    @Volatile private var upstream = Upstream()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -83,8 +83,7 @@ class DomainVpnService : VpnService() {
             has(it.value.first, NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         }.thenByDescending { it.value.first?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true })
             .firstOrNull { it.value.second?.dnsServers?.isNotEmpty() == true }
-        upstream = best?.key
-        servers = best?.value?.second?.dnsServers.orEmpty()
+        upstream = Upstream(best?.key, best?.value?.second?.dnsServers.orEmpty())
         _strictPrivateDns.value = best?.value?.second?.privateDnsServerName != null
     }
 
@@ -103,7 +102,7 @@ class DomainVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val exclusions = (application as JiumiApp).monitoring.exclusions.value.active.mapValues { it.value.uid }
+        val exclusions = (application as JiumiApp).monitoring.vpnExcluded()
         if (tun != null && excludedPackages != exclusions) shutdown()
         if (tun == null && !establish(exclusions)) {
             stopSelf()
@@ -143,7 +142,7 @@ class DomainVpnService : VpnService() {
         reader = Thread({ readLoop(input, tcp) }, "dns-vpn").apply { start() }
         flusher = Executors.newSingleThreadScheduledExecutor().apply {
             scheduleWithFixedDelay({ runCatching { recorder.flush() } }, FLUSH_S, FLUSH_S, TimeUnit.SECONDS)
-            scheduleWithFixedDelay(tcp::tick, 250, 250, TimeUnit.MILLISECONDS)
+            scheduleWithFixedDelay({ if (tcp.hasConnections) tcp.tick() }, 250, 250, TimeUnit.MILLISECONDS)
         }
         _running.value = true
         return true
@@ -192,8 +191,8 @@ class DomainVpnService : VpnService() {
             val t = System.currentTimeMillis()
             val uid = ownerOf(OsConstants.IPPROTO_TCP, DnsPacket.address(peer.src), peer.srcPort,
                 DnsPacket.address(peer.dst), peer.dstPort)
-            val network = upstream
-            val reply = servers.take(2).firstNotNullOfOrNull { server -> runCatching { tcp(server, network, message) }.getOrNull() }
+            val current = upstream
+            val reply = current.servers.take(2).firstNotNullOfOrNull { server -> runCatching { tcp(server, current.network, message) }.getOrNull() }
             complete(reply)
             record(t, uid, message, reply)
         }) complete(null)
@@ -223,8 +222,9 @@ class DomainVpnService : VpnService() {
         var ran = false
         val once = { if (!ran) { ran = true; runCatching(meanwhile) } }
         try {
-            val network = upstream
-            val targets = servers.take(2)
+            val current = upstream
+            val network = current.network
+            val targets = current.servers.take(2)
             if (targets.isEmpty() || query.size < 12) return null
             val (server, reply) = runCatching { udp(targets, network, query, once) }.getOrNull() ?: return null
             val truncated = DnsPacket.readMessage(reply)?.truncated == true
@@ -243,10 +243,10 @@ class DomainVpnService : VpnService() {
             send()
             sent()
             val buffer = ByteArray(MAX_DNS)
-            val start = System.currentTimeMillis()
+            val start = android.os.SystemClock.elapsedRealtime()
             var resent = false
             while (true) {
-                val elapsed = System.currentTimeMillis() - start
+                val elapsed = android.os.SystemClock.elapsedRealtime() - start
                 if (elapsed >= UDP_TIMEOUT_MS) return null
                 if (!resent && elapsed >= RESEND_MS) { send(); resent = true }
                 socket.soTimeout = ((if (resent) UDP_TIMEOUT_MS else RESEND_MS) - elapsed).toInt().coerceAtLeast(1)
@@ -282,7 +282,7 @@ class DomainVpnService : VpnService() {
 
     override fun onRevoke() {
         // Another VPN took over, or the user turned this one off in the system's settings.
-        (application as JiumiApp).domains.onRevoked()
+        (application as JiumiApp).domains.onRevoked(SystemClock.elapsedRealtime())
         shutdown()
         super.onRevoke()
     }
@@ -312,7 +312,7 @@ class DomainVpnService : VpnService() {
         private val DNS_IP_BYTES = DnsPacket.address(DNS_IP)
         private const val MTU = 1_500
         private const val MAX_PACKET = 65_535
-        private const val MAX_DNS = 65535
+        private const val MAX_DNS = 4_096
         /** The resolver itself asks again after about 5 s; an answer later than this is of no use. */
         private const val UDP_TIMEOUT_MS = 4_000L
         private const val RESEND_MS = 1_000L
@@ -356,8 +356,9 @@ class DomainRecorder(private val store: JiumiStore) {
         synchronized(pending) {
             val seen = pending[key]
             pending[key] = if (seen == null) JiumiStore.Lookup(t, t, uid, name, type, answers.take(MAX_ANSWERS), rcode, 1)
-            else seen.copy(end = maxOf(seen.end, t), answers = (seen.answers + answers).distinct().take(MAX_ANSWERS),
-                rcode = rcode, count = seen.count + 1)
+            else seen.copy(t = minOf(seen.t, t), end = maxOf(seen.end, t),
+                answers = (seen.answers + answers).distinct().take(MAX_ANSWERS),
+                rcode = if (seen.rcode == 0 || rcode == 0) 0 else rcode, count = seen.count + 1)
         }
     }
 

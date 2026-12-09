@@ -17,10 +17,10 @@ data class CategorySummary(
 }
 
 data class GroupSummary(val id: String, val categories: List<CategorySummary>, val icon: String = "") {
-    val count: Int get() = categories.sumOf { it.count }
-    val apps: Int get() = categories.flatMap { c -> c.byApp.map { it.first } }.toSet().size
-    val background: Int get() = categories.sumOf { it.background }
-    val last: Long get() = categories.maxOfOrNull { it.last } ?: 0L
+    val count: Int = categories.sumOf { it.count }
+    val apps: Int = categories.flatMapTo(HashSet()) { c -> c.byApp.map { it.first } }.size
+    val background: Int = categories.sumOf { it.background }
+    val last: Long = categories.maxOfOrNull { it.last } ?: 0L
 }
 
 /** An item the overview raises, with the apps it concerns, most affected first. */
@@ -53,8 +53,8 @@ data class AppSummary(
     val systemCounts: List<SystemCount> = emptyList()
 ) {
     /** The system's counts of kinds of data Jiumi can name; a maker's own operations are listed, not counted here. */
-    val systemBackground: Long get() = systemCounts.filter { !it.vendor }.sumOf { it.bg }
-    val systemTotal: Long get() = systemCounts.filter { !it.vendor }.sumOf { it.fg + it.bg }
+    val systemBackground: Long = systemCounts.sumOf { if (it.vendor) 0L else it.bg }
+    val systemTotal: Long = systemCounts.sumOf { if (it.vendor) 0L else it.fg + it.bg }
 }
 
 /**
@@ -100,11 +100,11 @@ class Report(
 ) {
     internal val timelineSource = TimelineSource(timeline, LogEntry::item)
 
-    fun isRoutine(key: AppKey): Boolean = apps.firstOrNull { it.key == key }?.kind?.id in routineKinds
-
-    val networkApps: List<AppSummary> get() = apps.filter { it.traffic != null || it.destinations > 0 }
-        .sortedWith(compareByDescending<AppSummary> { it.sentInBackground }.thenByDescending { it.uploaded }
-            .thenByDescending { it.traffic?.total ?: 0L })
+    val networkApps: List<AppSummary> by lazy {
+        apps.filter { it.traffic != null || it.destinations > 0 }
+            .sortedWith(compareByDescending<AppSummary> { it.sentInBackground }.thenByDescending { it.uploaded }
+                .thenByDescending { it.traffic?.total ?: 0L })
+    }
 }
 
 /**
@@ -174,11 +174,13 @@ sealed interface TimelineItem {
         val first: Long = members.minOf { it.t }
         override val t: Long = members.maxOf { it.t }
         val count: Int = members.sumOf(Segments::count)
-        internal val actionSamples = members.distinctBy(TimelineItem::actionKey)
-        internal val destinations = members.mapNotNull { (it as? NetItem)?.label }.distinct()
-        internal val network = (head as? NetItem)?.let { summarizeNetwork(members.filterIsInstance<NetItem>()) }
-        internal val sameActionCalls = members.filterIsInstance<AccessItem>().asSequence().flatMap { it.calls.asSequence() }
-            .groupingBy { "${it.iface}.${it.method}" }.fold(0) { total, call -> total + call.count }
+        internal val actionSamples by lazy { members.distinctBy(TimelineItem::actionKey) }
+        internal val destinations by lazy { members.mapNotNull { (it as? NetItem)?.label }.distinct() }
+        internal val network by lazy { (head as? NetItem)?.let { summarizeNetwork(members.filterIsInstance<NetItem>()) } }
+        internal val sameActionCalls by lazy {
+            members.filterIsInstance<AccessItem>().asSequence().flatMap { it.calls.asSequence() }
+                .groupingBy { "${it.iface}.${it.method}" }.fold(0) { total, call -> total + call.count }
+        }
         internal val pages by lazy { TimelinePages.from(members) { it } }
     }
 
@@ -249,11 +251,12 @@ class ReportBuilder(
 ) {
     private class Owner(val pkg: String?)
     // A month of records asks for the owners of the same few hundred callers hundreds of thousands of
-    // times; each report and detail starts afresh, so an app installed meanwhile is still seen.
-    private val owners = java.util.concurrent.ConcurrentHashMap<Pair<Int, String?>, Owner>()
-
-    private fun ownerOf(uid: Int, process: String?): String? =
-        owners.getOrPut(uid to process) { Owner(resolveOwner(uid, process)) }.pkg
+    // times; each report and detail builds its own local map, avoiding cross-thread clear races while
+    // ensuring newly installed apps are seen on every build.
+    private fun ownerResolver(): (Int, String?) -> String? {
+        val cache = HashMap<Pair<Int, String?>, Owner>()
+        return { uid, process -> cache.getOrPut(uid to process) { Owner(resolveOwner(uid, process)) }.pkg }
+    }
 
     private data class GroupedRecords(val inputs: List<TimelineItem>, val records: List<TimelineItem>)
     private val groupedByWindow = LinkedHashMap<Long, Map<AppKey, GroupedRecords>>()
@@ -273,16 +276,17 @@ class ReportBuilder(
         val absorbed: Map<JiumiStore.Access, List<JiumiStore.Call>> = emptyMap()
     )
 
-    fun report(from: Long, to: Long, reuseGroups: Boolean = false): Report {
+    /** [uid]: only that UID's records, read as such from the store (every app's key carries its records' UID). */
+    fun report(from: Long, to: Long, reuseGroups: Boolean = false, uid: Int? = null): Report {
         // Interactive ranges may overlap. Two snapshots cover the selected range and the running session.
         // Exports and notification-only reports do not need to retain their raw grouping inputs.
-        owners.clear()
+        val ownerOf = ownerResolver()
         val previous = if (reuseGroups) synchronized(groupedByWindow) { groupedByWindow[from] }.orEmpty() else emptyMap()
         val next = if (reuseGroups) HashMap<AppKey, GroupedRecords>() else null
-        val data = classify(store.accesses(from, to, activeOnlyOps = rules.activeOnlyOps), store.calls(from, to))
-        val starts = store.processStartCounts(from, to)
+        val data = classify(store.accesses(from, to, uid, activeOnlyOps = rules.activeOnlyOps), store.calls(from, to, uid), ownerOf)
+        val starts = store.processStartCounts(from, to).let { all -> if (uid == null) all else all.filterKeys { it.uid == uid } }
         val keyedAccesses = data.accesses.map { AppKey(it.first.uid, it.first.pkg) to it }
-        val keyedCalls = data.calls.map { callKey(it.first) to it }
+        val keyedCalls = data.calls.map { callKey(it.first, ownerOf) to it }
 
         val events = data.accesses.map { (a, c) ->
             // A refused attempt gave the app nothing, wherever it was.
@@ -301,14 +305,15 @@ class ReportBuilder(
                 ?.let { GroupSummary(g.id, it, g.icon) }
         }
 
-        val names = DomainNames(store.lookups(from - DomainNames.LOOKBACK_MS, to))
-        val connections = store.connections(from, to).filter { it.uid != excludedUid && !isLookupTraffic(it) }.map(::persistent)
+        val names = DomainNames(store.lookups(from - DomainNames.LOOKBACK_MS, to, uid))
+        val connections = store.connections(from, to, uid).filter { it.uid != excludedUid && !isLookupTraffic(it) }
+            .map { persistent(it, ownerOf) }
             .groupBy { AppKey(it.uid, ownerOf(it.uid, null)) }
-        val trafficByKey = traffic(from, to).filterKeys { it >= 0 && it != excludedUid }.entries
+        val trafficByKey = traffic(from, to).filterKeys { it >= 0 && it != excludedUid && (uid == null || it == uid) }.entries
             .groupBy({ AppKey(it.key, ownerOf(it.key, null)) }, { it.value })
             .mapValues { (_, list) -> list.reduce(NetworkUsage.Traffic::plus) }
 
-        val opCounts = store.opCounts(from, to).filter { it.uid != excludedUid }
+        val opCounts = store.opCounts(from, to, uid).filter { it.uid != excludedUid }
             .groupBy { AppKey(it.uid, it.pkg) }
             .mapValues { (_, rows) -> Overlap.withoutCompanionCounts(rows, rules.companionNotes) }
         val systemByKey = opCounts.mapValues { systemCounts(it.value) }.filterValues { it.isNotEmpty() }
@@ -327,13 +332,14 @@ class ReportBuilder(
                 ?: GroupedRecords(inputs, Segments.merge(inputs))
             next?.put(key, group)
             group.records.mapTo(timeline) { LogEntry(key, it) }
-            val categoryWeights = (accesses.map { it.second to it.first.count } + calls.map { it.second to it.first.count })
+            val rankedCategories = (accesses.map { it.second to it.first.count } + calls.map { it.second to it.first.count })
                 .groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
+                .entries.sortedByDescending { it.value }.map { it.key }
             AppSummary(
                 key = key,
                 accesses = accesses.filter { !it.first.denied }.sumOf { it.first.count },
                 calls = calls.sumOf { it.first.count },
-                categories = categoryWeights.entries.sortedByDescending { it.value }.map { it.key },
+                categories = rankedCategories,
                 last = maxOf(accesses.maxOfOrNull { maxOf(it.first.t, it.first.end) } ?: 0L,
                     calls.maxOfOrNull { maxOf(it.first.t, it.first.end) } ?: 0L,
                     contacts.maxOfOrNull { it.end } ?: 0L).takeIf { it > 0 }
@@ -350,7 +356,7 @@ class ReportBuilder(
                 uploaded = nets.sumOf { it.connection.sent ?: 0L },
                 sentInBackground = nets.count { it.sentInBackground },
                 kind = kindOf(key),
-                groups = (categoryWeights.entries.sortedByDescending { it.value }.map { it.key } +
+                groups = (rankedCategories +
                     systemByKey[key].orEmpty().filter { !it.vendor }.map { it.category }).mapNotNull { rules.groupOf(it)?.id }.distinct(),
                 systemCounts = systemByKey[key].orEmpty(),
                 frequent = attentionRules?.let { r -> peak(eventsByKey[key].orEmpty().filter { !it.denied }, r) },
@@ -360,7 +366,7 @@ class ReportBuilder(
             .thenByDescending { it.background }
             .thenByDescending { it.systemBackground }
             .thenByDescending { it.accesses + it.calls }.thenByDescending { it.traffic?.total ?: 0L })
-        store.userActions(from, to).filter(::showAction).mapTo(timeline) { LogEntry(AppKey(it.uid, it.pkg), TimelineItem.ActionItem(it)) }
+        store.userActions(from, to).filter { showAction(it) && (uid == null || it.uid == uid) }.mapTo(timeline) { LogEntry(AppKey(it.uid, it.pkg), TimelineItem.ActionItem(it)) }
         timeline.sortByDescending { it.item.t }
         if (next != null) synchronized(groupedByWindow) {
             groupedByWindow.remove(from)
@@ -379,16 +385,16 @@ class ReportBuilder(
     }
 
     fun detail(key: AppKey, from: Long, to: Long): AppDetail {
-        owners.clear()
-        val data = classify(store.accesses(from, to, key.uid, rules.activeOnlyOps), store.calls(from, to, key.uid))
+        val ownerOf = ownerResolver()
+        val data = classify(store.accesses(from, to, key.uid, rules.activeOnlyOps), store.calls(from, to, key.uid), ownerOf)
         val ownsUidTraffic = key.uid != excludedUid && ownerOf(key.uid, null) == key.pkg
-        val contacts = if (ownsUidTraffic) store.connections(from, to, key.uid).filterNot(::isLookupTraffic).map(::persistent) else emptyList()
+        val contacts = if (ownsUidTraffic) store.connections(from, to, key.uid).filterNot(::isLookupTraffic).map { persistent(it, ownerOf) } else emptyList()
         val accessRows = data.accesses.filter { it.first.pkg == key.pkg }
         val callRows = data.calls.filter { ownerOf(it.first.uid, it.first.process) == key.pkg }
-        val names = DomainNames(store.lookups(from - DomainNames.LOOKBACK_MS, to))
+        val names = DomainNames(store.lookups(from - DomainNames.LOOKBACK_MS, to, key.uid))
         val nets = conversations(contacts, names)
         val starts = store.processStarts(from, to, key.uid)
-            .filter { it.appKey == key }
+            .filter { key.pkg == null || it.appKey == key }
         // Behaviors and network activity are told apart: a connection is not something the app read.
         val actions = key.pkg?.let { store.userActions(from, to, it) }.orEmpty().filter(::showAction).map { TimelineItem.ActionItem(it) }
         val items = (Segments.merge(records(accessRows, callRows, emptyList(), starts, data)) + actions).sortedByDescending { it.t }
@@ -500,7 +506,11 @@ class ReportBuilder(
         Attention(item.id, apps.filter { it.kind.id in item.kinds && measure(it) > 0 }.sortedByDescending(measure).map { it.key })
     }
 
-    private fun classify(accessRows: List<JiumiStore.Access>, callRows: List<JiumiStore.Call>): Classified {
+    private fun classify(
+        accessRows: List<JiumiStore.Access>,
+        callRows: List<JiumiStore.Call>,
+        ownerOf: (Int, String?) -> String?
+    ): Classified {
         val serving = attentionRules?.onBehalfAttributions.orEmpty()
         // A location provider locating whichever app asked: that app's own access is noted as well.
         val locating = attentionRules?.locationProviderCategories.orEmpty()
@@ -516,12 +526,12 @@ class ReportBuilder(
         val traced = callRows.filter { it.uid != excludedUid && it.uid >= 0 }
             .map { if (persistentOf(ownerOf(it.uid, it.process))) it.copy(state = PERSISTENT) else it }.mapNotNull { call ->
             val category = rules.categoryOfCall(call.iface, call.method) ?: return@mapNotNull null
-            val key = callKey(call)
+            val key = callKey(call, ownerOf)
             if (category in locating && locationProviderOf(key.pkg)) return@mapNotNull null
             call to category
         }
         val overlap = Overlap.absorb(recordedAccesses.filterNot { it.first.denied }, traced,
-            ownerOf = { callKey(it).pkg }, recordedAs = rules::recordedAs)
+            ownerOf = { callKey(it, ownerOf).pkg }, recordedAs = rules::recordedAs)
         val absorbed = LinkedHashMap<JiumiStore.Access, List<JiumiStore.Call>>()
         val accesses = recordedAccesses.mapNotNull { (row, category) ->
             val calls = overlap.absorbed[row].orEmpty()
@@ -537,10 +547,10 @@ class ReportBuilder(
         return Classified(overlap.calls.filter { rules.recordedAs(it.second).isEmpty() }, accesses, absorbed)
     }
 
-    private fun callKey(call: JiumiStore.Call) = AppKey(call.uid, ownerOf(call.uid, call.process))
+    private fun callKey(call: JiumiStore.Call, ownerOf: (Int, String?) -> String?) = AppKey(call.uid, ownerOf(call.uid, call.process))
 
     /** A persistent system app is part of the system wherever its process stands; nothing it sends is sent while not in use. */
-    private fun persistent(c: JiumiStore.Connection): JiumiStore.Connection =
+    private fun persistent(c: JiumiStore.Connection, ownerOf: (Int, String?) -> String?): JiumiStore.Connection =
         if (persistentOf(ownerOf(c.uid, null))) c.copy(state = PERSISTENT, sentUnattended = c.sentUnattended?.let { 0L }) else c
 
     companion object {

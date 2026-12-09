@@ -108,13 +108,14 @@ internal enum class AppGroup(val label: Int, val source: AppSource?, val tint: C
 fun AppsScreen(controller: MonitorController, preferences: AppPreferences, labels: AppLabels,
                onOpenApp: (AppKey) -> Unit, onOpenModule: (String) -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val appsVersion by controller.appsVersion.collectAsStateWithLifecycle()
     val sorts by preferences.appSorts.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(AppList.ALL.name) }
     var query by rememberSaveable { mutableStateOf("") }
-    // Read again after every report, which follows each change made here. The phone's own list comes
-    // first and at once (the last one shown, before that); the monitor's, which fills in apps some
+    // Read again when app inventory or management state changes. The phone's own list comes first
+    // and at once (the last one shown, before that); the monitor's, which fills in apps some
     // phones hide, follows only when it is due, since it costs a round of shell commands.
-    val apps by produceState(lastListed, state.ledger, state.running) {
+    val apps by produceState(lastListed, appsVersion, state.running) {
         suspend fun named(list: List<ListedApp>) = withContext(Dispatchers.IO) {
             list.map { it to (it.backup?.label ?: if (it.uid >= 0) labels.label(AppKey(it.uid, it.pkg)) else it.pkg) }
         }
@@ -263,8 +264,15 @@ fun SystemModuleScreen(controller: MonitorController, labels: AppLabels, pkg: St
     SubScreen(stringResource(R.string.apps_apex_title), onBack) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
             item {
+                val copyPkg = rememberCopyPackage(pkg)
                 Card {
-                    ListRow(stringResource(R.string.key_package), subtitle = pkg, leading = { IconTile(JiumiIcons.Cpu) })
+                    ListRow(
+                        stringResource(R.string.key_package),
+                        subtitle = pkg,
+                        leading = { IconTile(JiumiIcons.Cpu) },
+                        onClick = copyPkg.copy,
+                        onClickLabel = stringResource(R.string.action_copy)
+                    ) { CopyAffordance(copyPkg.copied) }
                     info?.first?.version?.let {
                         InsetDivider()
                         ListRow(stringResource(R.string.apps_apex_version), subtitle = it.toString())
@@ -338,14 +346,6 @@ private fun GroupStats(counts: Map<AppGroup, Int>, current: AppGroup?, onJump: (
         }
     }
 }
-
-/** What a group of apps is called by where its apps came from. */
-@Composable
-fun sourceName(source: AppSource): String = stringResource(when (source) {
-    AppSource.STORE -> R.string.source_store
-    AppSource.SIDELOADED -> R.string.source_sideloaded
-    AppSource.PREINSTALLED -> R.string.source_preinstalled
-})
 
 /** The list last shown, with names, so coming back to the tab shows it at once while it is read again. */
 private var lastListed: List<Pair<ListedApp, String>>? = null

@@ -53,7 +53,13 @@ import com.ybblab.jiumi.ui.theme.AppShapes
 import com.ybblab.jiumi.ui.theme.StatusWarning
 
 /** A labelled value of a log page; [code] values are identifiers shown in a fixed-width face. */
-private data class Field(val label: String, val value: String, val code: Boolean = false, val color: Color? = null)
+private data class Field(
+    val label: String,
+    val value: String,
+    val code: Boolean = false,
+    val color: Color? = null,
+    val copyable: Boolean = false
+)
 
 /**
  * One record, or one behavior segment, laid out as a structured log: when, who called, what was
@@ -173,7 +179,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.fieldSection(title: I
 
 @Composable
 private fun FieldRow(field: Field) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
+    val copy = if (field.copyable) rememberCopyPackage(field.value) else null
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (copy != null) {
+                    Modifier.clickable(onClickLabel = stringResource(R.string.action_copy), onClick = copy.copy)
+                } else Modifier
+            )
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+    ) {
         Text(field.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(112.dp))
         Text(
@@ -183,6 +199,9 @@ private fun FieldRow(field: Field) {
             color = field.color ?: MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f).padding(top = if (field.code) 2.dp else 0.dp)
         )
+        if (copy != null) {
+            CopyAffordance(copy.copied, Modifier.padding(top = if (field.code) 3.dp else 2.dp))
+        }
     }
 }
 
@@ -209,7 +228,7 @@ private fun timeFields(item: TimelineItem): List<Field> = buildList {
 
 @Composable
 private fun callerFields(key: AppKey, head: TimelineItem, routine: Boolean): List<Field> = buildList {
-    key.pkg?.let { add(Field(stringResource(R.string.key_package), it, code = true)) }
+    key.pkg?.let { add(Field(stringResource(R.string.key_package), it, code = true, copyable = true)) }
     add(Field("UID", key.uid.toString(), code = true))
     when (head) {
         is TimelineItem.CallItem -> {

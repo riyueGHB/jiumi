@@ -89,6 +89,9 @@ val chartColor: Color @Composable @ReadOnlyComposable get() = if (LocalAppIsDark
 private val chartLabel: TextStyle @Composable @ReadOnlyComposable
     get() = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
 
+private val PENDING_DASH = PathEffect.dashPathEffect(floatArrayOf(6f, 8f))
+private val FINE_DASH = PathEffect.dashPathEffect(floatArrayOf(4f, 6f))
+
 /**
  * Records over time as one smooth line over a fill that fades downwards. A slot that is null (not
  * watched, or still to come) breaks the line, and a dashed stroke bridges the gap. With [references],
@@ -138,7 +141,7 @@ fun ActivityCurve(
             drawLine(ink.copy(alpha = 0.08f), Offset(0f, bottom), Offset(size.width, bottom), 1f)
             val mid = (top + bottom) / 2
             drawLine(color.copy(alpha = 0.35f), Offset(0f, mid), Offset(size.width, mid), 1.2.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f)))
+                pathEffect = PENDING_DASH)
             val text = measurer.measure(pendingLabel, blankStyle)
             val pad = 8.dp.toPx()
             drawRect(surface, Offset((size.width - text.size.width) / 2 - pad, mid - text.size.height / 2),
@@ -147,7 +150,8 @@ fun ActivityCurve(
             return@Canvas
         }
         val known = values.filterNotNull()
-        val max = ((known.maxOrNull() ?: 0) * 1.12f).coerceAtLeast(1f)
+        val peakValue = known.maxOrNull() ?: 0
+        val max = (peakValue * 1.12f).coerceAtLeast(1f)
         fun x(i: Int) = if (n == 1) size.width / 2 else i * size.width / (n - 1)
         fun y(v: Int) = bottom - (v / max) * (bottom - top)
 
@@ -198,7 +202,7 @@ fun ActivityCurve(
             val from = x(values.indexOfFirst { it != null })
             val to = x(values.indexOfLast { it != null })
             drawLine(ink.copy(alpha = 0.14f), Offset(from, ay), Offset(to, ay), 1f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                pathEffect = FINE_DASH)
         }
 
         val fade = Brush.verticalGradient(listOf(color.copy(alpha = if (dark) 0.30f else 0.20f), color.copy(alpha = 0f)), top, bottom)
@@ -219,14 +223,14 @@ fun ActivityCurve(
         segments.zipWithNext().forEach { (a, b) ->
             if (!b.afterGap) return@forEach
             drawLine(ink.copy(alpha = 0.25f), a.points.last(), b.points.first(), 1.2.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                pathEffect = FINE_DASH)
         }
 
         if (references && selected == null && known.isNotEmpty()) {
-            val i = values.indexOf(known.max())
-            val p = Offset(x(i), y(known.max()))
+            val i = values.indexOf(peakValue)
+            val p = Offset(x(i), y(peakValue))
             drawCircle(color, 2.6.dp.toPx(), p)
-            val text = measurer.measure(peakLabel ?: formatCount(known.max().toLong()), peakStyle)
+            val text = measurer.measure(peakLabel ?: formatCount(peakValue.toLong()), peakStyle)
             val left = (p.x - text.size.width / 2).coerceIn(0f, size.width - text.size.width)
             drawText(text, topLeft = Offset(left, p.y - text.size.height - 4.dp.toPx()))
         }
@@ -235,7 +239,7 @@ fun ActivityCurve(
         growing?.takeIf { it in 1 until n && values[it - 1] != null }?.let { i ->
             val p = Offset(x(i - 1), y(values[i - 1]!!))
             drawLine(color.copy(alpha = 0.35f), p, Offset(x(i), p.y), 1.2.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+                pathEffect = FINE_DASH)
             drawCircle(color.copy(alpha = 0.18f), 6.dp.toPx(), p)
             drawCircle(color, 2.8.dp.toPx(), p)
         }

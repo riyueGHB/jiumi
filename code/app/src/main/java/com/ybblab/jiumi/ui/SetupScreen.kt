@@ -370,36 +370,22 @@ private fun MethodCard(method: com.ybblab.jiumi.access.AccessMethod, selected: B
         com.ybblab.jiumi.access.AccessMethod.ROOT -> R.string.access_root_hint
         com.ybblab.jiumi.access.AccessMethod.SHIZUKU -> R.string.access_shizuku_hint
     }
-    val edge by animateColorAsState(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, label = "methodEdge")
-    Surface(
-        shape = AppShapes.Card,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, edge),
-        modifier = Modifier.fillMaxWidth().clip(AppShapes.Card)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).background(Ink.fill, AppShapes.Control), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(20.dp))
+    ChoiceCard(
+        title = accessName(method),
+        subtitle = stringResource(hint),
+        icon = icon,
+        selected = selected,
+        onSelect = onSelect,
+        badge = if (method == com.ybblab.jiumi.access.AccessMethod.WIRELESS) {
+            // Wireless debugging needs nothing else installed, so it is the one to suggest.
+            {
+                Text(
+                    stringResource(R.string.setup_recommended), style = MaterialTheme.typography.labelMedium, color = Ink.secondary,
+                    modifier = Modifier.padding(start = 8.dp).background(Ink.fill, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (selected) {
-                        SelectionDot()
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(accessName(method), style = MaterialTheme.typography.titleMedium, color = Ink.primary)
-                    // Wireless debugging needs nothing else installed, so it is the one to suggest.
-                    if (method == com.ybblab.jiumi.access.AccessMethod.WIRELESS) Text(
-                        stringResource(R.string.setup_recommended), style = MaterialTheme.typography.labelMedium, color = Ink.secondary,
-                        modifier = Modifier.padding(start = 8.dp).background(Ink.fill, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp))
-                }
-                Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
-                    modifier = Modifier.padding(top = 2.dp))
-            }
-        }
-    }
+        } else null
+    )
 }
 
 /** What each way does in full, kept off the page until asked for. */

@@ -155,21 +155,14 @@ fun PairingScreen(
 
     if (confirmUnpair) {
         // Unpairing deletes the trusted key; the next start needs a new pairing code.
-        AlertDialog(
-            onDismissRequest = { confirmUnpair = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(stringResource(R.string.unpair_title)) },
+        ConfirmDialog(
+            title = stringResource(R.string.unpair_title),
             text = { Text(stringResource(R.string.unpair_text)) },
-            confirmButton = {
-                TextButton(onClick = { confirmUnpair = false; controller.unpair() }) {
-                    Text(stringResource(R.string.action_unpair), color = MaterialTheme.colorScheme.onSurface)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmUnpair = false }) {
-                    Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            confirmLabel = stringResource(R.string.action_unpair),
+            onConfirm = { confirmUnpair = false; controller.unpair() },
+            onDismiss = { confirmUnpair = false },
+            confirmWeight = FontWeight.Normal,
+            dismissColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -208,10 +201,6 @@ internal fun CopyPairingDiagnostics(controller: MonitorController, modifier: Mod
     val label = stringResource(R.string.pairing_copy_diagnostics)
     val copied = stringResource(R.string.pairing_diagnostics_copied)
     TextButton(modifier = modifier, onClick = {
-        context.getSystemService(android.content.ClipboardManager::class.java)
-            ?.setPrimaryClip(android.content.ClipData.newPlainText(label, controller.pairingDiagnostics()))
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
-            android.widget.Toast.makeText(context, copied, android.widget.Toast.LENGTH_SHORT).show()
-        }
+        copyToClipboard(context, label, controller.pairingDiagnostics(), copied)
     }) { Text(label) }
 }

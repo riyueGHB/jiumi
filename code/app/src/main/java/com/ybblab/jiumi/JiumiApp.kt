@@ -60,11 +60,20 @@ class JiumiApp : Application(), AdbPairingHost {
         probeClient.register()
         ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.data?.schemeSpecificPart in monitoring.exclusions.value.active) {
+                val pkg = intent.data?.schemeSpecificPart ?: return
+                val action = intent.action ?: return
+                if (action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+                controller.onPackageChanged(pkg, action)
+                if (action == Intent.ACTION_PACKAGE_ADDED && pkg in monitoring.exclusions.value.active) {
                     controller.refreshMonitoringPackages()
                 }
             }
-        }, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }, ContextCompat.RECEIVER_EXPORTED)
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         watchWifi()
         domains.resume()
     }

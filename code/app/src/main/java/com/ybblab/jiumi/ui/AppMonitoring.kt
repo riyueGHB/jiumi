@@ -106,14 +106,30 @@ internal suspend fun Report.appAttentionTimeline(key: AppKey, app: AppSummary?, 
     return TimelineSource(Segments.merge(results)) { it }
 }
 
+/** The process starts of one reason, with the components that were started, busiest first. */
+internal data class LaunchReason(val reason: String, val count: Int, val components: List<Pair<String, Int>>)
+
+/** The app's recorded process starts by the reason the system gave, most frequent first. */
+internal fun AppDetail.launchReasons(): List<LaunchReason> =
+    items.asSequence().flatMap { (it as? TimelineItem.Segment)?.members?.asSequence() ?: sequenceOf(it) }
+        .filterIsInstance<TimelineItem.ProcessItem>().map { it.start }.toList()
+        .groupBy { it.reason }
+        .map { (reason, starts) ->
+            LaunchReason(reason, starts.size, starts.groupingBy { it.component }.eachCount().entries
+                .sortedByDescending { it.value }.map { it.key to it.value })
+        }
+        .sortedByDescending { it.count }
+
 @Composable
-internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, onOpenTimeline: (String) -> Unit) {
+internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, onOpenTimeline: (String) -> Unit,
+                           onOpenLaunches: () -> Unit = {}) {
+    val launches = remember(detail) { detail.launchReasons() }
     Column(Modifier.padding(top = 8.dp)) {
-        if (categories.isEmpty()) {
+        if (categories.isEmpty() && launches.isEmpty()) {
             EmptyCard(stringResource(R.string.timeline_empty))
             return@Column
         }
-        Card {
+        if (categories.isNotEmpty()) Card {
             categories.forEachIndexed { index, category ->
                 if (index > 0) InsetDivider()
                 val id = category.id
@@ -133,6 +149,22 @@ internal fun AppCategories(detail: AppDetail, categories: List<AppCategory>, onO
                 }
                 AppCategoryRow(category.title(), subtitle, icon, category.count()) { onOpenTimeline(id) }
             }
+        }
+        if (launches.isNotEmpty()) {
+            GroupTitle(stringResource(R.string.launch_title, formatCount(launches.sumOf { it.count }.toLong())),
+                Modifier.padding(top = if (categories.isEmpty()) 0.dp else 16.dp))
+            Card {
+                launches.forEachIndexed { index, launch ->
+                    if (index > 0) InsetDivider()
+                    // The component as the system named it, without the app's own package in front.
+                    val components = launch.components.take(2).joinToString(" · ") { (component, count) ->
+                        component.substringAfter('/').substringAfterLast('.') + " ×" + formatCount(count.toLong())
+                    } + if (launch.components.size > 2) " …" else ""
+                    AppCategoryRow(if (launch.reason.isEmpty()) stringResource(R.string.launch_reason_unknown) else startReasonName(launch.reason),
+                        components.ifEmpty { null }, JiumiIcons.Play, monitorCount(launch.count.toLong()), onOpenLaunches)
+                }
+            }
+            GroupFooter(stringResource(R.string.launch_desc))
         }
     }
 }

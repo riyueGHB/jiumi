@@ -321,7 +321,7 @@ internal class AirMdnsDiscovery(
             val dataLength = buffer.short.toInt() and 0xffff
             if (buffer.remaining() < dataLength) return -1
             val dataStart = buffer.position()
-            if (type == DNS_TYPE_SRV && ttl != 0 && name.endsWith(expectedSuffix) && dataLength >= 6) {
+            if (type == DNS_TYPE_SRV && ttl != 0 && (name == expectedSuffix || name.endsWith(".$expectedSuffix")) && dataLength >= 6) {
                 buffer.short
                 buffer.short
                 return buffer.short.toInt() and 0xffff
@@ -341,6 +341,7 @@ internal class AirMdnsDiscovery(
                     buffer.get()
                     return true
                 }
+                (len and DNS_POINTER_MASK) != 0 -> return false
                 buffer.remaining() < len -> return false
                 else -> buffer.position(buffer.position() + len)
             }
@@ -368,6 +369,7 @@ internal class AirMdnsDiscovery(
                     offset = ((len and DNS_POINTER_VALUE_MASK) shl 8) or (data[offset + 1].toInt() and 0xff)
                     jumped = true
                 }
+                (len and DNS_POINTER_MASK) != 0 -> return null
                 else -> {
                     val start = offset + 1
                     val end = start + len

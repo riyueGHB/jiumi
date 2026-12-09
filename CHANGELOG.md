@@ -4,6 +4,14 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.9.0] - 2026-12-09
+
+- Added a Permissions tab to review and manage supported access and undo changes made by Jiumi.
+- Added background limits and an app profile with version, signing, and component information.
+- Added single-app exports with records and APKs, and a summary to make exported data easier to analyze.
+- Added a process-start timeline filter and a separate domain-recording bypass list. Domain recording pauses while another VPN is active and resumes afterward.
+- Improved page loading and record processing, and fixed monitoring, domain, and app inventory issues.
+
 ## [0.8.2] - 2026-12-07
 
 - Fixed an unresponsive Start monitoring button and problems restarting after monitoring stopped recording.

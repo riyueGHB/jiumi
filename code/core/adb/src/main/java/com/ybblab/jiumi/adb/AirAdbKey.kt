@@ -50,6 +50,8 @@ class AirAdbKey private constructor(
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
             0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
         )
+        val maxTokenSize = KEY_LENGTH_BYTES - digestInfo.size - 3
+        require(token.size <= maxTokenSize) { "ADB auth token too large: ${token.size} bytes" }
         val payload = digestInfo + token
         val block = ByteArray(KEY_LENGTH_BYTES)
         block[0] = 0
@@ -116,6 +118,12 @@ class AirAdbKey private constructor(
         private val base64MimeEncoder = Base64.getMimeEncoder(64, "\n".toByteArray(Charsets.UTF_8))
 
         private data class KeyMaterial(val privateKey: PrivateKey, val publicKey: RSAPublicKey)
+
+        @Synchronized
+        internal fun deleteFiles(privateKeyFile: File, publicKeyFile: File) {
+            privateKeyFile.delete()
+            publicKeyFile.delete()
+        }
 
         @Synchronized
         internal fun loadOrCreate(

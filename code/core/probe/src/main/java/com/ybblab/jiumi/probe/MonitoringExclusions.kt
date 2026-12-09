@@ -58,7 +58,8 @@ class MonitoringExclusions(val rules: List<Rule> = emptyList()) {
         val previous = active[pkg]
         if ((!excluded && previous == null) || (excluded && previous?.uid == uid)) return this
         val updated = rules.map { if (it === previous) it.copy(until = now) else it }
-        return MonitoringExclusions(if (excluded) updated + Rule(pkg, uid, previous?.from ?: now) else updated)
+        // A reinstalled package gets a fresh UID: never backdate its rule onto an earlier owner of that UID.
+        return MonitoringExclusions(if (excluded) updated + Rule(pkg, uid, now) else updated)
     }
 
     fun toJson() = JSONArray().apply {

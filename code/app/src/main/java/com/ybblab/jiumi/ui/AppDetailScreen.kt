@@ -110,9 +110,13 @@ internal fun AppDetailScreen(
     onBack: () -> Unit,
     onOpenLog: (LogEntry) -> Unit,
     onOpenAppManagement: () -> Unit,
-    onOpenAccess: (AccessKind) -> Unit
+    onOpenAccess: (AccessKind) -> Unit,
+    onOpenBackground: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
+    onOpenExport: () -> Unit = {}
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val appsVersion by controller.appsVersion.collectAsStateWithLifecycle()
     // Back from a record, the page draws what it showed at once and refreshes only what changed since.
     val detailInputs = listOf(key, state.range, state.ledger)
     val detail by produceState(snapshot.detail?.takeIf { it.first[0] == key && it.first[1] == state.range }?.second,
@@ -124,9 +128,9 @@ internal fun AppDetailScreen(
     }
     var managedLoaded by remember(key) { mutableStateOf(snapshot.managed != null) }
     var manageRevision by remember(key.pkg) { mutableStateOf(0) }
-    val managedInputs = listOf(key.pkg, state.ledger, manageRevision, state.allowRemovePreinstalled)
-    val managed by produceState(snapshot.managed?.second, key.pkg, state.ledger, manageRevision,
-        state.allowRemovePreinstalled) {
+    val managedInputs = listOf(key.pkg, appsVersion, manageRevision, state.allowRemovePreinstalled, state.expertMode)
+    val managed by produceState(snapshot.managed?.second, key.pkg, appsVersion, manageRevision,
+        state.allowRemovePreinstalled, state.expertMode) {
         if (snapshot.managed?.first != managedInputs) {
             val next = key.pkg?.let { controller.managed(it) }
             snapshot.managed = managedInputs to next
@@ -200,6 +204,12 @@ internal fun AppDetailScreen(
     val showAccess = key.pkg != null && key.uid >= 0 && Management.isPackageName(key.pkg) &&
         managed?.refusal?.reason != Refusal.Reason.SELF &&
         managed?.facts?.let { it.installed && it.hasCode == true } == true
+    // Whether it runs now, read from the system while the monitor runs; null when unknown.
+    val background by produceState<org.json.JSONObject?>(null, key, state.running, manageRevision, showAccess) {
+        value = if (state.running && showAccess) controller.background(key) else null
+    }
+    val runningNow = background?.takeIf { it.optString("lock").isEmpty() && it.has("running") && !it.isNull("running") }
+        ?.optBoolean("running")
     val chart = activity.takeIf { totals != null }
     val attentionIndex = 3 + listOf(managed != null, showAccess, chart != null).count { it }
     val tabsIndex = attentionIndex + if (attention != null) 1 else 0
@@ -296,10 +306,13 @@ internal fun AppDetailScreen(
                         color = if (badge != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val pkg = key.pkg
-                    Text(pkg ?: "UID ${key.uid}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = if (pkg != null) Modifier.copyOnClick(pkg) else Modifier)
+                    if (pkg != null) {
+                        CopyablePackageText(pkg)
+                    } else {
+                        Text("UID ${key.uid}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     // Where it came from: the store by name, installed directly, or part of the phone.
                     facts?.let { f ->
                         val source = when (Management.source(f)) {
@@ -311,6 +324,7 @@ internal fun AppDetailScreen(
                         Text(source, style = MaterialTheme.typography.labelMedium, color = com.ybblab.jiumi.ui.theme.Ink.tertiary,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                     }
+
                 }
             }
         }
@@ -318,7 +332,11 @@ internal fun AppDetailScreen(
         managed?.let { m ->
             item(key = "manage") {
                 ManageBar(controller, m, name, monitorRunning = state.running,
-                    onChanged = { manageRevision++ }, onDiscarded = onBack, onOpenAppManagement = onOpenAppManagement)
+                    onChanged = { manageRevision++ }, onDiscarded = onBack, onOpenAppManagement = onOpenAppManagement,
+                    // Shown whatever the app is doing, so the buttons stay put; the state is said below them.
+                    canForceStop = showAccess && m.refusal == null && m.facts?.installed == true,
+                    running = runningNow, runningKnown = state.running,
+                    forceStop = { controller.background(key, "forceStop")?.let { !it.optBoolean("failed") && it.optString("lock").isEmpty() } == true })
             }
         }
         if (showAccess) {
@@ -330,6 +348,15 @@ internal fun AppDetailScreen(
                     InsetDivider()
                     ListRow(stringResource(R.string.access_network), leading = { IconTile(JiumiIcons.Network) },
                         onClick = { onOpenAccess(AccessKind.NETWORK) }) { Chevron() }
+                    InsetDivider()
+                    ListRow(stringResource(R.string.background_title), leading = { IconTile(JiumiIcons.Snowflake) },
+                        onClick = onOpenBackground) { Chevron() }
+                    InsetDivider()
+                    ListRow(stringResource(R.string.profile_title), leading = { IconTile(JiumiIcons.FileText) },
+                        onClick = onOpenProfile) { Chevron() }
+                    InsetDivider()
+                    ListRow(stringResource(R.string.export_app), leading = { IconTile(JiumiIcons.Download) },
+                        onClick = onOpenExport) { Chevron() }
                 }
             }
         }
@@ -462,6 +489,15 @@ internal fun AppDetailScreen(
                             category = id
                             timelineFilter = TimelineFilter.ALL
                             view = AppMonitorView.TIMELINE
+                        },
+                        onOpenLaunches = {
+                            categoryScrollIndex = list.firstVisibleItemIndex
+                            categoryScrollOffset = list.firstVisibleItemScrollOffset
+                            holdScrollForSwitch(tabsIndex, 0)
+                            attentionFilter = null
+                            category = null
+                            timelineFilter = TimelineFilter.LAUNCH
+                            view = AppMonitorView.TIMELINE
                         })
                 }
             }
@@ -484,7 +520,11 @@ internal fun AppDetailScreen(
  */
 @Composable
 private fun ManageBar(controller: MonitorController, m: MonitorController.Managed, name: String, monitorRunning: Boolean,
-                      onChanged: () -> Unit, onDiscarded: () -> Unit, onOpenAppManagement: () -> Unit) {
+                      onChanged: () -> Unit, onDiscarded: () -> Unit, onOpenAppManagement: () -> Unit,
+                      canForceStop: Boolean = false, forceStop: suspend () -> Boolean = { false },
+                      running: Boolean? = null, runningKnown: Boolean = false) {
+    var askStop by rememberSaveable(m.pkg) { mutableStateOf(false) }
+    var stopFailed by rememberSaveable(m.pkg) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var asking by rememberSaveable(m.pkg) { mutableStateOf<String?>(null) }
     var outcome by rememberSaveable(m.pkg, stateSaver = manageResultSaver) { mutableStateOf<ManageResult?>(null) }
@@ -508,8 +548,10 @@ private fun ManageBar(controller: MonitorController, m: MonitorController.Manage
     val discard = m.backup != null && m.facts == null
     val actions = if (m.removable) m.actions + ManageAction.REMOVE else m.actions
     Column(Modifier.padding(top = 20.dp)) {
-        if (actions.isNotEmpty() || discard) {
+        if (actions.isNotEmpty() || discard || canForceStop) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canForceStop) ManageButton(stringResource(R.string.action_force_stop), JiumiIcons.Close, Tone.NEUTRAL,
+                    enabled = !working, Modifier.weight(1f)) { askStop = true }
                 actions.forEach { action ->
                     val label = if (action == ManageAction.REMOVE) R.string.manage_action_uninstall else actionLabel(action)
                     ManageButton(stringResource(label), actionIcon(action), actionTone(action), enabled = !working,
@@ -551,12 +593,25 @@ private fun ManageBar(controller: MonitorController, m: MonitorController.Manage
             outcome == null && m.risk != null && m.actions.any { !Management.isUndo(it) } -> stringResource(R.string.risk_note)
             else -> null
         }
+        if (canForceStop) {
+            val state = when {
+                running == true -> stringResource(R.string.manage_state_running)
+                running == false -> stringResource(R.string.manage_state_stopped)
+                !runningKnown -> stringResource(R.string.manage_state_unknown)
+                else -> null
+            }
+            state?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+            }
+        }
         note?.let {
             Text(it, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, top = if (actions.isNotEmpty() || discard) 8.dp else 0.dp))
         }
         failureTitle?.let { ManageNotice(it, explanation, warning = true) }
+        if (stopFailed) ManageNotice(R.string.manage_failed, R.string.background_failed, warning = true)
         val process = when (status) {
             ManageStatus.DISABLED, ManageStatus.REMOVED -> when (outcome?.running) {
                 false -> R.string.manage_process_stopped
@@ -579,6 +634,29 @@ private fun ManageBar(controller: MonitorController, m: MonitorController.Manage
                 ManageNotice(R.string.state_lapsed, R.string.manage_lapsed_explanation, warning = true)
         }
     }
+    if (askStop) ConfirmDialog(
+        title = stringResource(R.string.confirm_force_stop_title, name),
+        text = {
+            Text(stringResource(R.string.confirm_force_stop_body), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        confirmLabel = stringResource(R.string.action_force_stop),
+        onConfirm = {
+            askStop = false
+            working = true
+            stopFailed = false
+            scope.launch {
+                try {
+                    stopFailed = !forceStop()
+                    onChanged()
+                } finally {
+                    working = false
+                }
+            }
+        },
+        onDismiss = { askStop = false },
+        confirmColor = StatusWarning
+    )
     when (val a = asking) {
         null -> Unit
         DISCARD -> ConfirmDiscard(name, onConfirm = {
@@ -588,21 +666,17 @@ private fun ManageBar(controller: MonitorController, m: MonitorController.Manage
         }, onDismiss = { asking = null })
         else -> ManageAction.of(a)?.let { action ->
             when {
-                action == ManageAction.REMOVE && m.removable -> AlertDialog(
-                    onDismissRequest = { asking = null },
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    icon = { Icon(JiumiIcons.Warning, null, tint = StatusWarning) },
-                    title = { Text(stringResource(R.string.settings_allow_remove), style = MaterialTheme.typography.titleMedium) },
+                action == ManageAction.REMOVE && m.removable -> ConfirmDialog(
+                    title = stringResource(R.string.settings_allow_remove),
                     text = { Text(stringResource(R.string.remove_setting_required)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            asking = null
-                            onOpenAppManagement()
-                        }) { Text(stringResource(R.string.remove_open_app_management)) }
+                    confirmLabel = stringResource(R.string.remove_open_app_management),
+                    onConfirm = {
+                        asking = null
+                        onOpenAppManagement()
                     },
-                    dismissButton = {
-                        TextButton(onClick = { asking = null }) { Text(stringResource(R.string.action_cancel)) }
-                    }
+                    onDismiss = { asking = null },
+                    warningIcon = true,
+                    confirmWeight = FontWeight.Normal
                 )
                 action in m.actions -> ConfirmManage(action, name, m.pkg, m.risk,
                     onConfirm = { run(action) }, onDismiss = { asking = null })
@@ -678,21 +752,16 @@ private fun ManageButton(text: String, icon: androidx.compose.ui.graphics.vector
 /** Throwing a backup away cannot be undone, so it asks. */
 @Composable
 private fun ConfirmDiscard(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(stringResource(R.string.confirm_discard_title, name), style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold) },
-        text = { Text(stringResource(R.string.confirm_discard_body), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.manage_action_discard), fontWeight = FontWeight.SemiBold, color = StatusWarning)
-            }
+    ConfirmDialog(
+        title = stringResource(R.string.confirm_discard_title, name),
+        text = {
+            Text(stringResource(R.string.confirm_discard_body), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurface) }
-        }
+        confirmLabel = stringResource(R.string.manage_action_discard),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        confirmColor = StatusWarning
     )
 }
 

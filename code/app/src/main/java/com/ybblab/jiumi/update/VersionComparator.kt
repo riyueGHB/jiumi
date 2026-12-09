@@ -41,7 +41,9 @@ object VersionComparator {
         left.length.compareTo(right.length).takeIf { it != 0 } ?: left.compareTo(right)
 
     private fun parse(raw: String): Version? {
-        val match = pattern.matchEntire(raw.trim().removePrefix("v").removePrefix("V")) ?: return null
+        val trimmed = raw.trim()
+        val normalized = if (trimmed.startsWith('v', ignoreCase = true)) trimmed.substring(1) else trimmed
+        val match = pattern.matchEntire(normalized) ?: return null
         val prerelease = match.groupValues[4].takeIf(String::isNotEmpty)?.split('.').orEmpty()
         if (prerelease.any { it.length > 1 && it.startsWith('0') && it.all(Char::isDigit) }) return null
         return Version(match.groupValues.subList(1, 4), prerelease)

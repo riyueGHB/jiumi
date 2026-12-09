@@ -201,7 +201,7 @@ fun AppAccessScreen(controller: MonitorController, labels: AppLabels, key: AppKe
                 style = MaterialTheme.typography.headlineSmall, color = Ink.primary)
             Text(labels.label(key), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = Ink.primary)
             key.pkg?.let { pkg ->
-                Text(pkg, Modifier.copyOnClick(pkg), style = MaterialTheme.typography.bodySmall, color = Ink.secondary)
+                CopyablePackageText(pkg, color = Ink.secondary, maxLines = Int.MAX_VALUE)
             }
         }
         Spacer(Modifier.height(20.dp))

@@ -25,13 +25,23 @@ class DomainCapture(private val context: Context) {
     val running: StateFlow<Boolean> get() = DomainVpnService.running
     val strictPrivateDns: StateFlow<Boolean> get() = DomainVpnService.strictPrivateDns
 
-    private val vpns = java.util.concurrent.ConcurrentHashMap.newKeySet<Network>()
+    /** Other apps' VPNs: Android tells only the owner a VPN's owner, so a network not ours is someone else's. */
+    private val others = java.util.concurrent.ConcurrentHashMap.newKeySet<Network>()
     private val _vpnPresent = MutableStateFlow(false)
     /**
-     * A VPN is up on the phone. While this app's own is not running it is another app's: domains
-     * cannot be recorded then, and a proxy VPN hides where apps really connect.
+     * Another app's VPN is up on the phone: domains cannot be recorded then, and a proxy VPN hides
+     * where apps really connect.
      */
     val vpnPresent: StateFlow<Boolean> = _vpnPresent.asStateFlow()
+
+    private val _paused = MutableStateFlow(prefs.getBoolean(KEY_PAUSED, false))
+    /**
+     * Recording gave way to another app's VPN, which took the phone's one VPN slot; it starts again
+     * on its own once that VPN is gone, as long as the consent given before still stands.
+     */
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+    @Volatile private var revokedAt = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     init {
         runCatching {
@@ -39,8 +49,18 @@ class DomainCapture(private val context: Context) {
                 NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { vpns += network; _vpnPresent.value = vpns.isNotEmpty() }
-                    override fun onLost(network: Network) { vpns -= network; _vpnPresent.value = vpns.isNotEmpty() }
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        if (caps.ownerUid == android.os.Process.myUid()) return
+                        others += network
+                        _vpnPresent.value = true
+                        // Taken over just now: the VPN that replaced this one is the reason.
+                        if (revokedAt != 0L && android.os.SystemClock.elapsedRealtime() - revokedAt < TAKEOVER_MS) markPaused(true)
+                    }
+                    override fun onLost(network: Network) {
+                        if (!others.remove(network)) return
+                        _vpnPresent.value = others.isNotEmpty()
+                        if (others.isEmpty()) main.post(::resumeAfterOther)
+                    }
                 })
         }
     }
@@ -49,6 +69,7 @@ class DomainCapture(private val context: Context) {
     fun consentIntent(): Intent? = runCatching { VpnService.prepare(context) }.getOrNull()
 
     fun setEnabled(on: Boolean) {
+        markPaused(false)
         prefs.edit().putBoolean(KEY_ENABLED, on).apply()
         _enabled.value = on
         if (on) DomainVpnService.start(context) else DomainVpnService.stop(context)
@@ -57,15 +78,35 @@ class DomainCapture(private val context: Context) {
     /** At process start: picks recording up again if it was on and the consent still stands. */
     fun resume() {
         if (_enabled.value && consentIntent() == null) DomainVpnService.start(context)
+        // Paused for a VPN that has gone since the process last ran: the callback reports any VPN up
+        // now within moments, so this waits for it before picking recording up again.
+        if (_paused.value) main.postDelayed(::resumeAfterOther, TAKEOVER_MS)
+    }
+
+    private fun resumeAfterOther() {
+        if (!_paused.value || others.isNotEmpty()) return
+        // Without the earlier consent the system would ask again; the switch offers that instead.
+        if (consentIntent() == null) setEnabled(true)
+    }
+
+    private fun markPaused(on: Boolean) {
+        if (_paused.value == on) return
+        prefs.edit().putBoolean(KEY_PAUSED, on).apply()
+        _paused.value = on
     }
 
     /** The VPN was taken away from outside; the choice follows, so it is not set up again unasked. */
-    fun onRevoked() {
+    fun onRevoked(at: Long) {
         prefs.edit().putBoolean(KEY_ENABLED, false).apply()
         _enabled.value = false
+        revokedAt = at
+        if (others.isNotEmpty()) markPaused(true)
     }
 
     private companion object {
         const val KEY_ENABLED = "record_domains"
+        const val KEY_PAUSED = "record_domains_paused"
+        /** How soon after this VPN was revoked another must appear to count as having taken over. */
+        const val TAKEOVER_MS = 15_000L
     }
 }

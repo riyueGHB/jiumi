@@ -76,18 +76,20 @@ internal fun PairingOptionsScreen(onBack: () -> Unit, onEnterPairingCode: () -> 
             Text(stringResource(R.string.pairing_options_intro), style = MaterialTheme.typography.bodySmall,
                 color = Ink.secondary, modifier = Modifier.padding(horizontal = 4.dp))
             Column(Modifier.padding(top = 16.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WayChoice(
+                ChoiceCard(
                     title = stringResource(R.string.pairing_method_split),
                     subtitle = stringResource(R.string.pairing_method_split_desc),
                     icon = JiumiIcons.SplitScreen,
-                    selected = way == OtherWay.SPLIT
-                ) { way = OtherWay.SPLIT }
-                WayChoice(
+                    selected = way == OtherWay.SPLIT,
+                    onSelect = { way = OtherWay.SPLIT }
+                )
+                ChoiceCard(
                     title = stringResource(R.string.pairing_method_tile),
                     subtitle = stringResource(R.string.pairing_method_tile_desc),
                     icon = ImageVector.vectorResource(R.drawable.ic_pairing_tile),
-                    selected = way == OtherWay.TILE
-                ) { way = OtherWay.TILE }
+                    selected = way == OtherWay.TILE,
+                    onSelect = { way = OtherWay.TILE }
+                )
             }
             Text(stringResource(R.string.pairing_way_how), style = MaterialTheme.typography.labelMedium,
                 color = Ink.tertiary, modifier = Modifier.padding(start = 4.dp, top = 28.dp, bottom = 8.dp))
@@ -100,37 +102,6 @@ internal fun PairingOptionsScreen(onBack: () -> Unit, onEnterPairingCode: () -> 
                     ) { CardAction(stringResource(R.string.pairing_method_split_action), onClick = onEnterPairingCode) }
                     OtherWay.TILE -> TileGuide()
                 }
-            }
-        }
-    }
-}
-
-/** A way to choose, drawn like the start methods in first setup: an outline and a dot when chosen. */
-@Composable
-private fun WayChoice(title: String, subtitle: String, icon: ImageVector, selected: Boolean, onSelect: () -> Unit) {
-    val edge by animateColorAsState(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, label = "wayEdge")
-    Surface(
-        shape = AppShapes.Card,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, edge),
-        modifier = Modifier.fillMaxWidth().clip(AppShapes.Card)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).background(Ink.fill, AppShapes.Control), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (selected) {
-                        SelectionDot()
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = Ink.primary)
-                }
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
-                    modifier = Modifier.padding(top = 2.dp))
             }
         }
     }

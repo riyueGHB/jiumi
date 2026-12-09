@@ -57,7 +57,7 @@ jobs:
           RELEASE_NOTES_ZH: ${{ inputs.release_notes_zh }}
           RELEASE_BODY: ${{ inputs.release_body }}
         run: |
-          test -n "${RELEASE_BODY//[[:space:]]/}"
+          python3 code/scripts/release.py check-body <<< "$RELEASE_BODY"
           git merge-base --is-ancestor "refs/tags/$RELEASE_TAG^{commit}" origin/main
           python3 code/scripts/release.py identity --tag "$RELEASE_TAG" --output "$RUNNER_TEMP/release"
           printf '%s\n' "$RELEASE_BODY" > "$RUNNER_TEMP/release/release-notes.md"

@@ -43,7 +43,7 @@ internal object DiscreteHistory {
                     val match = access.find(line) ?: continue
                     val name = op ?: continue
                     if (name !in ops || uid < 0) continue
-                    val stamp = match.groupValues[3]
+                    val stamp = AppOpsHistory.padMillis(match.groupValues[3])
                     val t = (if ('.' in stamp) withMillis else withoutMillis).parse(stamp)?.time ?: continue
                     if (t < fromTime) continue
                     val duration = match.groupValues[4].toLongOrNull() ?: 0L

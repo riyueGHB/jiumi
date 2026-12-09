@@ -62,19 +62,6 @@ class AirModeNotificationController(
         notificationManager.createNotificationChannel(channel)
     }
 
-    fun refreshLanguage() {
-        if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) ensureChannel()
-        LocalizedNotifications.refresh(context, setOf(NOTIFICATION_ID)) { builder, notification ->
-            if (notification.actions?.isNotEmpty() == true) {
-                val session = notification.extras.getString(KEY_PAIRING_SESSION)
-                builder.clearActions()
-                if (session != null) {
-                    builder.addAction(pairingCodeAction(session))
-                }
-            }
-        }
-    }
-
     // Some notification UIs remove the actions as they deliver a reply.
     internal fun currentPairingSession(): String? =
         inputSession ?: if (mayRestoreInputSession) restoredInputSession() else null
@@ -125,13 +112,18 @@ class AirModeNotificationController(
         return AirPairingNotificationAvailability.AVAILABLE
     }
 
-    private fun builder(@StringRes title: Int, @StringRes text: Int): NotificationCompat.Builder =
-        NotificationCompat.Builder(context, CHANNEL_ID)
+    private fun builder(@StringRes title: Int, @StringRes text: Int): NotificationCompat.Builder {
+        val localized = localizedContext
+        val body = localized.getString(text)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .apply { LocalizedNotifications.setText(this, context, title, text) }
+            .setContentTitle(localized.getString(title))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setOnlyAlertOnce(true)
+    }
 
     private fun showStatus(@StringRes title: Int, @StringRes text: Int, ongoing: Boolean, indeterminate: Boolean = false, timeoutMs: Long = 0L) {
         ensureChannel()
@@ -277,22 +269,11 @@ class AirModeNotificationController(
         )
     }
 
-    fun showInvalidPairingCode() {
-        showPairingFailure(AirPairingFailure.INVALID_PAIRING_CODE, allowRetry = true)
-    }
-
     fun showPairingUnavailable() {
         showPairingFailure(AirPairingFailure.PAIRING_REQUEST_UNAVAILABLE)
     }
 
-    fun showPairingFailure(failure: AirPairingFailure, allowRetry: Boolean = false) {
-        if (allowRetry) {
-            // A RemoteInput submission changes the notification's system state. Replace it
-            // with a fresh ongoing input notification, rather than updating the submitted one.
-            cancel()
-            showPairingRequest(failure)
-            return
-        }
+    fun showPairingFailure(failure: AirPairingFailure) {
         pairingNotificationActive = false
         clearInputSession()
         ensureChannel()

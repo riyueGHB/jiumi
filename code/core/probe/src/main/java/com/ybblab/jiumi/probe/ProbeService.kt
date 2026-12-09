@@ -84,7 +84,6 @@ internal class ProbeService(
         val calls = config.optJSONObject("calls")
         val methods = calls?.optJSONArray("methods") ?: JSONArray()
         val network = config.optJSONObject("network")
-        connectionWatcher.configure(network?.optBoolean("enabled") == true, network?.optLong("intervalMs") ?: 0L)
         tracer.configure(
             calls = calls?.optBoolean("enabled") == true,
             selected = (0 until methods.length()).map { methods.getString(it) },
@@ -93,6 +92,7 @@ internal class ProbeService(
             }.orEmpty(),
             packets = network?.optBoolean("enabled") == true && network.optBoolean("packets")
         )
+        connectionWatcher.configure(network?.optBoolean("enabled") == true, network?.optLong("intervalMs") ?: 0L)
     }
 
     override fun readEvents(epoch: Long, afterSeq: Long, max: Int): String {
@@ -280,6 +280,28 @@ internal class ProbeService(
         val token = Binder.clearCallingIdentity()
         return try {
             appAccess.ownedNetworkRules(user).toString()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    override fun ownedChanges(): String {
+        enforceOwner()
+        val user = Binder.getCallingUid() / PER_USER_RANGE
+        val token = Binder.clearCallingIdentity()
+        return try {
+            appAccess.ownedChanges(user).toString()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    override fun capabilities(ops: String): String {
+        enforceOwner()
+        val user = Binder.getCallingUid() / PER_USER_RANGE
+        val token = Binder.clearCallingIdentity()
+        return try {
+            appAccess.capabilities(user, ops.split(',').map(String::trim).filter(String::isNotEmpty)).toString()
         } finally {
             Binder.restoreCallingIdentity(token)
         }
