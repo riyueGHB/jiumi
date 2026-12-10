@@ -33,6 +33,10 @@ import com.ybblab.jiumi.data.AppSummary
 import com.ybblab.jiumi.data.AttentionRules
 import com.ybblab.jiumi.data.Report
 import com.ybblab.jiumi.data.Segments
+import com.ybblab.jiumi.data.SystemCount
+import com.ybblab.jiumi.data.SystemShare
+import com.ybblab.jiumi.data.SystemSlot
+import com.ybblab.jiumi.data.LogEntry
 import com.ybblab.jiumi.data.TimelineSource
 import com.ybblab.jiumi.data.Destination
 import com.ybblab.jiumi.data.TimelineItem
@@ -57,24 +61,38 @@ internal data class AppCategory(val id: String, val total: Long, val background:
 /** What an app's categories add up to, for an app whose every count lacks a time to plot. */
 internal data class AppBehaviorTotals(val total: Long, val lowerBound: Boolean)
 
-internal fun AppDetail.monitorCategories(): List<AppCategory> {
+/**
+ * The app's kinds of data over [from, to]: what the monitor recorded, plus what the system's [slots]
+ * (the app's own) hold beyond it, by the rule the chart follows ([SystemShare]); the two always agree.
+ * A maker's own operations have no slots: the system's count is all there is.
+ */
+internal fun AppDetail.monitorCategories(key: AppKey, slots: List<SystemSlot>, from: Long, to: Long): List<AppCategory> {
     val observed = summaries.associateBy { it.category }
     val system = systemCounts.associateBy { it.category }
-    // A standalone request can be counted without a known outcome. Permission usage cannot replace it.
-    val callCategories = items.asSequence().map(::headOf).filterIsInstance<TimelineItem.CallItem>()
-        .map { it.category }.toSet()
-    return (observed.keys + system.keys).map { id ->
+    val routineKeys = if (routine) setOf(key) else emptySet()
+    val extras = SystemShare.extras(items.map { LogEntry(key, it) }, slots.filter { it.key == key }, from, to, routineKeys)
+        .groupBy { it.slot.category }
+    return (observed.keys + extras.keys + system.keys).mapNotNull { id ->
         val timed = observed[id]
         val untimed = system[id]
-        val recorded = timed?.let { (it.count - it.denied).toLong() } ?: 0L
-        val hasCalls = id in callCategories
-        val permissionUses = untimed?.let { it.fg + it.bg } ?: 0L
-        val useSummary = !hasCalls && permissionUses > recorded
         val refused = timed?.denied?.toLong() ?: 0L
         val permissionRefused = untimed?.rejected ?: 0L
-        AppCategory(id, if (useSummary) permissionUses else recorded,
-            if (useSummary) untimed?.bg ?: 0L else timed?.unattended?.toLong() ?: 0L,
-            maxOf(refused, permissionRefused), timed != null, useSummary || permissionRefused > refused, useSummary)
+        val recorded = timed?.let { (it.count - it.denied).toLong() } ?: 0L
+        if (SystemCount.isVendor(id)) {
+            // Counted over the whole window only: the larger stands.
+            val uses = untimed?.let { it.fg + it.bg } ?: 0L
+            val useSummary = uses > recorded
+            return@mapNotNull AppCategory(id, if (useSummary) uses else recorded,
+                if (useSummary) untimed?.bg ?: 0L else timed?.unattended?.toLong() ?: 0L,
+                maxOf(refused, permissionRefused), timed != null, useSummary || permissionRefused > refused, useSummary)
+        }
+        val extra = extras[id].orEmpty()
+        val added = extra.sumOf { it.count }
+        val total = recorded + added
+        val most = maxOf(refused, permissionRefused)
+        if (total == 0L && most == 0L) return@mapNotNull null
+        AppCategory(id, total, (timed?.unattended?.toLong() ?: 0L) + extra.sumOf { it.background },
+            most, timed != null, added > 0 || permissionRefused > refused, added > 0)
     }
 }
 

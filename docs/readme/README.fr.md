@@ -31,6 +31,13 @@ Voyez ce que font les applications au premier plan et en arrière-plan, puis cho
   <a href="../images/connection.en.png"><img src="../images/connection.en.png" width="196" alt="Quatre modes de démarrage : débogage sans fil, débogage réseau, Shizuku et root" /></a>
 </p>
 
+<p align="center">
+  <a href="../images/permissions.en.png"><img src="../images/permissions.en.png" width="196" alt="L’onglet Autorisations, avec 25 types d’accès en quatre groupes" /></a>&nbsp;
+  <a href="../images/capability.en.png"><img src="../images/capability.en.png" width="196" alt="Un accès, avec les apps réparties en gérables, gérées par le système et non accordées" /></a>&nbsp;
+  <a href="../images/changed-apps.en.png"><img src="../images/changed-apps.en.png" width="196" alt="Apps modifiées, avec chaque changement en vigueur et Annuler" /></a>&nbsp;
+  <a href="../images/app-profile.en.png"><img src="../images/app-profile.en.png" width="196" alt="Profil de l’app avec SDK cible, taille de l’APK, signature et composants" /></a>
+</p>
+
 <p align="center"><sub>Ces écrans utilisent des données d’exemple. Les applications et les adresses sont fictives. Touchez une image pour l’agrandir.</sub></p>
 
 ## Fonctionnalités
@@ -54,6 +61,23 @@ Voyez ce que font les applications au premier plan et en arrière-plan, puis cho
 | Liste d’exclusion de la surveillance | Choisissez les applications à ne pas surveiller dans **Settings › Monitoring › Monitoring allowlist**. Jiumi ne crée plus d’entrées pour elles et masque celles enregistrées. Elles réapparaissent quand vous retirez l’application. L’activité de la période exclue n’est pas récupérée. |
 | Notifications | Pendant la surveillance, une notification affiche le temps écoulé et un bouton d’arrêt. Vous pouvez la désactiver dans **Settings › Notifications**. Avec **Show summary**, elle affiche **les accès de la session et ceux effectués en arrière-plan**, sans nom d’application. Avec **Attention alerts**, vous êtes averti d’une nouvelle activité à examiner, une fois par application et par type d’alerte au cours d’une session. |
 | Export des journaux | Dans **Settings › Logs › Export logs**, enregistrez le journal d’une période choisie dans une archive ZIP contenant des fichiers CSV. |
+
+## Autorisations
+
+L’onglet Autorisations range **25 types d’accès** en Courants, Réseau et arrière-plan, Accès spéciaux et Gérés par le système, et indique quelles apps ont chacun activé, lesquelles sont fixées par le système et lesquelles l’ont demandé sans l’obtenir. Chaque changement vient de vous, est confirmé avant et peut être annulé.
+
+<p align="center">
+  <a href="../images/access-off.en.png"><img src="../images/access-off.en.png" width="250" alt="Démo du site : confirmation avant de désactiver la position d’une app" /></a>&nbsp;
+  <a href="../images/access-undo.en.png"><img src="../images/access-undo.en.png" width="250" alt="Démo du site : liste de chaque changement avant son annulation" /></a>
+</p>
+
+| Fonction | Ce que vous pouvez voir ou faire |
+| --- | --- |
+| Vue d’ensemble | **Courants** : position, appareil photo, micro, contacts, photos et contenus multimédias, téléphone, SMS, agenda, appareils à proximité, notifications, santé et presse-papiers. **Réseau et arrière-plan** : internet, activité en arrière-plan, exemption de batterie, alarmes exactes et démarrage au lancement. **Accès spéciaux** : superposition, installation d’apps, tous les fichiers, accès aux données d’utilisation, modification des paramètres et notifications plein écran. **Gérés par le système** : accessibilité et accès aux notifications. Chacun a une courte explication et le nombre d’apps qui l’ont activé. |
+| Un accès | Indique combien d’apps l’ont activé ou non, et quelles autorisations il couvre. Les apps sont groupées en Gérables, Gérées par le système et Non accordées : désactivez ou rétablissez les gérables avec un interrupteur ; celles fixées par le système, le fabricant ou une app par défaut sont en lecture seule, et le groupe système renvoie aux paramètres. |
+| Confirmer d’abord | Avant de désactiver ou de rétablir un accès, une boîte de dialogue nomme l’app et les autorisations exactes. Les limites en arrière-plan, l’exemption de batterie et Forcer l’arrêt demandent aussi confirmation. |
+| Apps modifiées | Liste chaque changement de Jiumi encore en vigueur : autorisations, accès spéciaux, réseau, limites en arrière-plan, exemption de batterie et désactivation. Annuler les rétablit un par un après confirmation, les vérifie et signale ce qui n’a pas pu l’être. |
+| Restrictions réseau | Liste les apps dont Jiumi a coupé l’accès au réseau. |
 
 ## Gérer les applications
 

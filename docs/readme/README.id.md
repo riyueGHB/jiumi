@@ -31,6 +31,13 @@ Lihat apa yang dilakukan aplikasi di latar depan dan latar belakang, lalu putusk
   <a href="../images/connection.en.png"><img src="../images/connection.en.png" width="196" alt="Empat cara memulai: proses debug nirkabel, proses debug jaringan, Shizuku, dan root" /></a>
 </p>
 
+<p align="center">
+  <a href="../images/permissions.en.png"><img src="../images/permissions.en.png" width="196" alt="Tab Izin, dengan 25 jenis akses dalam empat grup" /></a>&nbsp;
+  <a href="../images/capability.en.png"><img src="../images/capability.en.png" width="196" alt="Satu akses, dengan aplikasi dibagi menjadi dapat dikelola, dikelola sistem, dan tidak diberikan" /></a>&nbsp;
+  <a href="../images/changed-apps.en.png"><img src="../images/changed-apps.en.png" width="196" alt="Aplikasi yang diubah, dengan setiap perubahan yang masih berlaku dan Urungkan" /></a>&nbsp;
+  <a href="../images/app-profile.en.png"><img src="../images/app-profile.en.png" width="196" alt="Profil aplikasi dengan SDK target, ukuran APK, tanda tangan, dan komponen" /></a>
+</p>
+
 <p align="center"><sub>Layar ini memakai data contoh. Aplikasi dan alamatnya fiktif. Ketuk gambar untuk memperbesar.</sub></p>
 
 ## Fitur
@@ -54,6 +61,23 @@ Lihat apa yang dilakukan aplikasi di latar depan dan latar belakang, lalu putusk
 | Daftar pengecualian pemantauan | Pilih aplikasi yang tidak dipantau di **Settings › Monitoring › Monitoring allowlist**. Jiumi tidak membuat catatan baru dan menyembunyikan catatan yang ada. Catatan tampil lagi setelah aplikasi dikeluarkan dari daftar. Aktivitas selama dikecualikan tidak dilengkapi kembali. |
 | Notifikasi | Selama pemantauan, notifikasi menampilkan durasi dan tombol berhenti. Notifikasi ini dapat dimatikan di **Settings › Notifications**. Dengan **Show summary**, notifikasi menampilkan **jumlah akses sesi dan akses latar belakang**, tanpa nama aplikasi. Dengan **Attention alerts**, Anda diberi tahu tentang aktivitas baru yang perlu diperhatikan, sekali per aplikasi dan jenis peringatan dalam satu sesi. |
 | Ekspor catatan | Di **Settings › Logs › Export logs**, simpan catatan dari rentang waktu yang dipilih sebagai arsip ZIP berisi berkas CSV. |
+
+## Izin
+
+Tab Izin mengelompokkan **25 jenis akses** menjadi Umum, Jaringan dan latar belakang, Akses khusus, dan Dikelola sistem, serta menampilkan aplikasi mana yang mengaktifkannya, mana yang ditetapkan sistem, dan mana yang memintanya tetapi tidak diberikan. Setiap perubahan dimulai oleh Anda, dikonfirmasi lebih dulu, dan dapat diurungkan.
+
+<p align="center">
+  <a href="../images/access-off.en.png"><img src="../images/access-off.en.png" width="250" alt="Demo situs web: konfirmasi sebelum mematikan lokasi sebuah aplikasi" /></a>&nbsp;
+  <a href="../images/access-undo.en.png"><img src="../images/access-undo.en.png" width="250" alt="Demo situs web: daftar setiap perubahan sebelum diurungkan" /></a>
+</p>
+
+| Fitur | Yang bisa Anda lihat atau lakukan |
+| --- | --- |
+| Ringkasan | **Umum**: lokasi, kamera, mikrofon, kontak, foto dan media, telepon, SMS, kalender, perangkat sekitar, notifikasi, kesehatan, dan papan klip. **Jaringan dan latar belakang**: internet, aktivitas latar belakang, pengecualian baterai, alarm tepat waktu, dan mulai saat booting. **Akses khusus**: tampil di atas aplikasi lain, instal aplikasi, semua file, akses penggunaan, ubah setelan, dan notifikasi layar penuh. **Dikelola sistem**: aksesibilitas dan akses notifikasi. Masing-masing punya penjelasan singkat dan jumlah aplikasi yang mengaktifkannya. |
+| Satu akses | Menampilkan berapa aplikasi yang mengaktifkan dan tidak, serta izin apa saja yang dicakup. Aplikasi dikelompokkan menjadi Dapat dikelola, Dikelola sistem, dan Tidak diberikan: matikan atau pulihkan yang dapat dikelola dengan sakelar; yang ditetapkan sistem, produsen, atau aplikasi default hanya bisa dibaca, dan grup sistem menautkan ke setelan sistem. |
+| Konfirmasi dulu | Sebelum mematikan atau memulihkan akses, dialog menyebutkan aplikasi dan izin yang tepat. Batas latar belakang, pengecualian baterai, dan Paksa berhenti juga meminta konfirmasi. |
+| Aplikasi yang diubah | Mencantumkan setiap perubahan Jiumi yang masih berlaku: izin, akses khusus, jaringan, batas latar belakang, pengecualian baterai, dan status nonaktif. Urungkan pada tiap aplikasi memulihkannya satu per satu setelah konfirmasi, memeriksanya, dan menyebutkan yang tidak bisa dipulihkan. |
+| Daftar batasan jaringan | Mencantumkan aplikasi yang akses jaringannya dimatikan oleh Jiumi. |
 
 ## Mengelola aplikasi
 

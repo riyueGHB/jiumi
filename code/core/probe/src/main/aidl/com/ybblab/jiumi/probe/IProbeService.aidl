@@ -85,4 +85,11 @@ interface IProbeService {
      * a list that could not be read is left out.
      */
     String capabilities(String ops);
+    /**
+     * Requested and granted permissions of the named packages (comma-separated) for the calling user,
+     * as the monitor sees them: for apps some phones hide from the app itself. Only the permissions named
+     * in [permissions] (comma-separated) are listed. JSON {pkg:{"uid","flags","requested":[name],"granted":[name]}};
+     * a package that could not be read is left out.
+     */
+    String packagePermissions(String packages, String permissions);
 }

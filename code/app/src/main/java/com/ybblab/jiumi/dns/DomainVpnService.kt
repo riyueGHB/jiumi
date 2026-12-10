@@ -327,9 +327,8 @@ class DomainVpnService : VpnService() {
         /** Private DNS is set to a named provider: lookups then go to it directly, past this VPN. */
         val strictPrivateDns: StateFlow<Boolean> = _strictPrivateDns.asStateFlow()
 
-        fun start(context: Context) {
-            runCatching { context.startService(Intent(context, DomainVpnService::class.java)) }
-        }
+        fun start(context: Context): Boolean =
+            runCatching { context.startService(Intent(context, DomainVpnService::class.java)); true }.getOrDefault(false)
 
         fun refresh(context: Context) {
             if (_running.value) start(context)
@@ -337,7 +336,9 @@ class DomainVpnService : VpnService() {
 
         fun stop(context: Context) {
             if (!_running.value) return
-            runCatching { context.startService(Intent(context, DomainVpnService::class.java).setAction(ACTION_STOP)) }
+            // stopService works from both foreground and background; ACTION_STOP via startService is
+            // blocked on Android 8+ when the app is in the background.
+            runCatching { context.stopService(Intent(context, DomainVpnService::class.java)) }
         }
     }
 }

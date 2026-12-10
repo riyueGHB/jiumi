@@ -71,17 +71,35 @@ data class ReportedAccess(
     /** Runtime permissions fixed by the system or a policy, per package. */
     val fixedGrants: Map<String, Set<String>> = emptyMap(),
     /** Runtime permissions granted with a role (default SMS app, dialer and so on), per package. */
-    val roleGrants: Map<String, Set<String>> = emptyMap()
+    val roleGrants: Map<String, Set<String>> = emptyMap(),
+    /** Whether the device's system firewall (connectivity chain3) is available; null when unknown. */
+    val networkSupported: Boolean? = null
 ) {
     companion object {
         fun parse(json: JSONObject): ReportedAccess {
             fun set(a: JSONArray?) = a?.let { List(it.length(), it::getString).toSet() }
             fun map(o: JSONObject?) = o?.keys()?.asSequence()?.associateWith { set(o.optJSONArray(it)).orEmpty() }.orEmpty()
+            val networkSupported = if (json.has("networkSupported")) json.optBoolean("networkSupported") else null
             return ReportedAccess(map(json.optJSONObject("ops")), map(json.optJSONObject("opsOff")),
                 set(json.optJSONArray("batteryUser")), set(json.optJSONArray("batterySystem")).orEmpty(),
                 set(json.optJSONArray("accessibility")), set(json.optJSONArray("listeners")),
-                map(json.optJSONObject("fixed")), map(json.optJSONObject("role")))
+                map(json.optJSONObject("fixed")), map(json.optJSONObject("role")), networkSupported)
         }
+    }
+}
+
+/** One app's permissions as the monitor read them, for an app the phone hides from Jiumi itself. */
+data class ReportedPackage(val pkg: String, val uid: Int, val flags: Int, val requested: List<String>, val granted: Set<String>) {
+    companion object {
+        /** Reads the monitor's packagePermissions answer; an entry that is not whole is left out. */
+        fun parse(json: JSONObject): List<ReportedPackage> = json.keys().asSequence().mapNotNull { pkg ->
+            val o = json.optJSONObject(pkg) ?: return@mapNotNull null
+            val uid = o.optInt("uid", -1).takeIf { it >= 0 } ?: return@mapNotNull null
+            val requested = o.optJSONArray("requested") ?: return@mapNotNull null
+            val granted = o.optJSONArray("granted") ?: JSONArray()
+            ReportedPackage(pkg, uid, o.optInt("flags"), List(requested.length(), requested::getString),
+                List(granted.length(), granted::getString).toSet())
+        }.toList()
     }
 }
 
@@ -196,6 +214,35 @@ object Capabilities {
         context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
     }.getOrDefault(emptyList()).filter { counted(context, it) }
 
+    /**
+     * The installed apps of the monitor's package list that [seen] (what this app may see) leaves out:
+     * some phones hide most apps from it unless it holds their own app-list permission. Itself and
+     * the platform are left out, as in [installed].
+     */
+    fun hidden(seen: Set<String>, shell: List<ShellPackage>, self: String): List<String> =
+        shell.filter { it.installed && it.pkg !in seen && it.pkg != self && it.uid % 100_000 >= FIRST_APP_ID }
+            .map { it.pkg }.distinct()
+
+    /** The permissions the access pages read: every permission of a group, and those behind the other kinds. */
+    fun wantedPermissions(groups: Map<String, String>): Set<String> =
+        groups.keys + opPermissions.values + listOf(USE_EXACT_ALARM, INTERNET, BOOT)
+
+    /** [reported] as the PackageInfo the access pages read; only the fields they use are set. */
+    fun packageInfo(reported: ReportedPackage): PackageInfo = PackageInfo().apply {
+        packageName = reported.pkg
+        requestedPermissions = reported.requested.toTypedArray()
+        requestedPermissionsFlags = IntArray(reported.requested.size) { i ->
+            if (reported.requested[i] in reported.granted) PackageInfo.REQUESTED_PERMISSION_GRANTED else 0
+        }
+        applicationInfo = ApplicationInfo().also {
+            it.packageName = reported.pkg
+            it.uid = reported.uid
+            it.flags = reported.flags
+        }
+    }
+
+    private const val FIRST_APP_ID = 10_000
+
     fun counted(context: Context, info: PackageInfo): Boolean {
         val uid = info.applicationInfo?.uid ?: -1
         return info.packageName != context.packageName && uid % 100_000 >= Process.FIRST_APPLICATION_UID
@@ -254,11 +301,14 @@ object Capabilities {
                     else CapabilityHolder(key(pkg), holding, pkg in owned && !holding, preinstalled(info), fixed = always)
                 }
             }
-            CapabilityKind.NETWORK -> packages.values.mapNotNull { info ->
-                val pkg = info.packageName
-                if (info.requestedPermissions.orEmpty().none { it == INTERNET }) return@mapNotNull null
-                val off = snapshot.owned(pkg)?.network == true
-                CapabilityHolder(key(pkg), !off, off, preinstalled(info))
+            CapabilityKind.NETWORK -> {
+                val unsupported = reported?.networkSupported == false
+                packages.values.mapNotNull { info ->
+                    val pkg = info.packageName
+                    if (info.requestedPermissions.orEmpty().none { it == INTERNET }) return@mapNotNull null
+                    val off = snapshot.owned(pkg)?.network == true
+                    CapabilityHolder(key(pkg), !off, off, preinstalled(info), fixed = unsupported)
+                }
             }
             CapabilityKind.BOOT -> packages.values.mapNotNull { info ->
                 if (granted(info) { it == BOOT }.isEmpty()) null

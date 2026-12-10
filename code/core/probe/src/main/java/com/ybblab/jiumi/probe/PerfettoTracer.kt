@@ -6,6 +6,7 @@ package com.ybblab.jiumi.probe
 import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs consecutive, slightly overlapping Perfetto sessions for two independent records: calls to
@@ -44,6 +45,7 @@ internal class PerfettoTracer(
     private val buckets = LinkedHashMap<CallKey, ObservationBucket>()
     @Volatile private var finishing = false
     private var incomplete = false
+    @Volatile private var activeSession: Session? = null
 
     /** [thread] is the calling thread's name, which often tells an SDK apart from its host app. */
     private data class Client(val pid: Int, val uid: Int, val process: String, val thread: String?)
@@ -83,13 +85,16 @@ internal class PerfettoTracer(
                 continue
             }
             val current = running ?: startSession() ?: run { waitUntilFinishing(RETRY_MS); null } ?: continue
+            activeSession = current
             // Start the next session before this one ends so no call falls between them.
             waitUntilFinishing(SESSION_MS - OVERLAP_MS)
             val next = if (enabled && !finishing) startSession() else null
             finish(current)
+            activeSession = next
             running = next
         }
         running?.let(::finish)
+        activeSession = null
         buckets.values.forEach(::flush)
         buckets.clear()
     }
@@ -108,9 +113,12 @@ internal class PerfettoTracer(
     fun finishRecording(): Boolean {
         synchronized(lock) {
             finishing = true
+            // SIGTERM tells perfetto to flush its trace buffer immediately and exit 0, rather than
+            // blocking stopMonitor() for the remainder of SESSION_MS (30 s).
+            runCatching { activeSession?.process?.destroy() }
             lock.notifyAll()
         }
-        join(SESSION_MS + 10_000L)
+        join(DRAIN_TIMEOUT_MS)
         check(!isAlive) { "Perfetto trace could not be drained" }
         return incomplete
     }
@@ -136,9 +144,16 @@ internal class PerfettoTracer(
     }.onFailure { markIncomplete("trace start", it) }.getOrNull()
 
     private fun finish(session: Session) {
+        val drain = Thread({ runCatching { session.process.inputStream.use { it.readBytes() } } }, "perfetto-drain")
+            .apply { isDaemon = true; start() }
         try {
-            session.process.inputStream.use { it.readBytes() }
-            check(session.process.waitFor() == 0) { "Perfetto did not finish successfully" }
+            if (finishing) runCatching { session.process.destroy() }
+            if (!session.process.waitFor(FINISH_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                session.process.destroyForcibly()
+                throw IllegalStateException("Perfetto did not finish within ${FINISH_WAIT_MS}ms")
+            }
+            drain.join(1_000L)
+            check(session.process.exitValue() == 0) { "Perfetto did not finish successfully" }
             check(session.file.isFile && session.file.length() > 0L) { "Perfetto did not produce a trace" }
             record(session.file.readBytes(), session.startedAt)
         } catch (error: Exception) {
@@ -263,6 +278,10 @@ internal class PerfettoTracer(
         const val TRACE_DIRECTORY = "/data/misc/perfetto-traces"
         const val SESSION_MS = 30_000L
         const val OVERLAP_MS = 2_000L
+        /** Bounded wait for a finishing perfetto process to flush its output file. */
+        const val FINISH_WAIT_MS = 10_000L
+        /** Strictly below MonitorController's STOP_TIMEOUT_MS (30 s) so stop never races drain. */
+        const val DRAIN_TIMEOUT_MS = 15_000L
         const val RETRY_MS = 300_000L
         const val BUFFER_KB = 6_144
         const val WINDOW_MS = 60_000L

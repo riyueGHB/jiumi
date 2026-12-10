@@ -31,6 +31,13 @@ Descubre qué hacen las aplicaciones en primer y segundo plano y decide si conse
   <a href="../images/connection.en.png"><img src="../images/connection.en.png" width="196" alt="Cuatro modos de inicio: depuración inalámbrica, depuración por red, Shizuku y root" /></a>
 </p>
 
+<p align="center">
+  <a href="../images/permissions.en.png"><img src="../images/permissions.en.png" width="196" alt="La pestaña Permisos, con 25 tipos de acceso en cuatro grupos" /></a>&nbsp;
+  <a href="../images/capability.en.png"><img src="../images/capability.en.png" width="196" alt="Un acceso, con las apps divididas en gestionables, gestionadas por el sistema y no concedidas" /></a>&nbsp;
+  <a href="../images/changed-apps.en.png"><img src="../images/changed-apps.en.png" width="196" alt="Apps modificadas, con cada cambio vigente y la opción de deshacerlo" /></a>&nbsp;
+  <a href="../images/app-profile.en.png"><img src="../images/app-profile.en.png" width="196" alt="Perfil de la app con SDK de destino, tamaño del APK, firma y componentes" /></a>
+</p>
+
 <p align="center"><sub>Estas pantallas usan datos de ejemplo. Las aplicaciones y las direcciones son ficticias. Toca una imagen para ampliarla.</sub></p>
 
 ## Funciones
@@ -54,6 +61,23 @@ Descubre qué hacen las aplicaciones en primer y segundo plano y decide si conse
 | Lista de exclusión de la monitorización | Elige qué aplicaciones no monitorizar en **Settings › Monitoring › Monitoring allowlist**. Jiumi no crea registros nuevos de ellas y oculta los guardados. Al quitar una, vuelven a mostrarse. La actividad del período excluido no se recupera. |
 | Notificaciones | Durante la monitorización, una notificación muestra el tiempo transcurrido y un botón de detención. Puedes desactivarla en **Settings › Notifications**. Con **Show summary** muestra **los accesos de la sesión y cuántos fueron en segundo plano**, sin nombrar aplicaciones. Con **Attention alerts** recibirás un aviso cuando se detecte un nuevo motivo de atención, una vez por aplicación y motivo en cada sesión. |
 | Exportación de registros | En **Settings › Logs › Export logs**, guarda los registros de un período como un archivo ZIP que contiene archivos CSV. |
+
+## Permisos
+
+La pestaña Permisos organiza **25 tipos de acceso** en Comunes, Red y segundo plano, Acceso especial y Gestionados por el sistema, y muestra qué apps tienen cada uno activado, cuáles fija el sistema y cuáles lo pidieron sin que se les concediera. Cada cambio lo inicias tú, se confirma antes y se puede deshacer.
+
+<p align="center">
+  <a href="../images/access-off.en.png"><img src="../images/access-off.en.png" width="250" alt="Demo del sitio web: confirmación antes de desactivar la ubicación de una app" /></a>&nbsp;
+  <a href="../images/access-undo.en.png"><img src="../images/access-undo.en.png" width="250" alt="Demo del sitio web: lista de cada cambio antes de deshacerlo" /></a>
+</p>
+
+| Función | Qué puedes ver o hacer |
+| --- | --- |
+| Resumen | **Comunes**: ubicación, cámara, micrófono, contactos, fotos y multimedia, teléfono, SMS, calendario, dispositivos cercanos, notificaciones, salud y portapapeles. **Red y segundo plano**: internet, actividad en segundo plano, exención de batería, alarmas exactas e inicio al arrancar. **Acceso especial**: mostrar sobre otras apps, instalar apps, todos los archivos, acceso al uso, modificar ajustes y notificaciones a pantalla completa. **Gestionados por el sistema**: accesibilidad y acceso a notificaciones. Cada uno incluye una breve explicación y el número de apps que lo tienen activado. |
+| Un acceso | Muestra cuántas apps lo tienen activado y desactivado, y qué permisos incluye. Las apps se agrupan en Gestionables, Gestionadas por el sistema y No concedidas: las gestionables se desactivan o restauran con un interruptor; las fijadas por el sistema, el fabricante o una app predeterminada son de solo lectura, y el grupo del sistema enlaza a los ajustes. |
+| Confirmar antes | Antes de desactivar o restaurar un acceso, un diálogo indica la app y los permisos exactos. Los límites en segundo plano, la exención de batería y Forzar detención también piden confirmación. |
+| Apps modificadas | Enumera cada cambio de Jiumi que sigue vigente: permisos, acceso especial, red, límites en segundo plano, exención de batería y estado desactivado. Deshacer en cada app los restaura uno a uno tras confirmar e indica lo que no se pudo restaurar. |
+| Restricciones de red | Enumera las apps a las que Jiumi desactivó el acceso a la red. |
 
 ## Gestión de aplicaciones
 

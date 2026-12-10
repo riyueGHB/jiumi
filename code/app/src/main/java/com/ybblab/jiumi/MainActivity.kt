@@ -78,8 +78,10 @@ class MainActivity : AppCompatActivity() {
     private val preferences get() = (application as JiumiApp).preferences
     private val labels by lazy { AppLabels(this) }
 
+    private var pendingSkipDeveloperCheck = false
+
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        beginPairing()
+        beginPairing(pendingSkipDeveloperCheck)
     }
 
     private val monitorNotificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -203,6 +205,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 offered?.let { if (setupDone) com.ybblab.jiumi.ui.UpdateDialog(updates, it, onClose = { offered = null }) }
+                com.ybblab.jiumi.ui.PermissionDialogProblemDialog()
                 if (top != null) BackHandler(onBack = pop)
                 pages.SaveableStateProvider(pageKey(stack.size)) { when {
                     top == null && !setupDone -> SetupScreen(controller, onPair = ::pair,
@@ -212,7 +215,8 @@ class MainActivity : AppCompatActivity() {
                             preferences.finishSetup()
                             if (Build.VERSION.SDK_INT >= 33 && !MonitorNotice.allowed(this@MainActivity) &&
                                 controller.access.method.value == com.ybblab.jiumi.access.AccessMethod.NETWORK) {
-                                monitorNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                com.ybblab.jiumi.ui.requestPermissionOrExplain(
+                                    monitorNotificationPermission, Manifest.permission.POST_NOTIFICATIONS)
                             }
                         })
                     top == null -> TabScaffold(tab, onSelect = { tab = it }) { selected ->
@@ -304,8 +308,8 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                     top == "network-adb" -> NetworkAdbScreen(controller, onBack = pop)
-                    top == "pairing" -> PairingScreen(controller, onBack = pop, onPair = ::pair,
-                        onOpenWirelessDebugging = ::openWirelessDebugging, onOpenPairingOptions = openPairingOptions)
+                    top == "pairing" -> PairingScreen(controller, onBack = pop, onPair = { pair() },
+                        onOpenWirelessDebugging = { openWirelessDebugging() }, onOpenPairingOptions = openPairingOptions)
                     top == "pairing-options" -> PairingOptionsScreen(onBack = pop, onEnterPairingCode = { push("pairing-code") })
                     top == "pairing-code" -> PairingCodeScreen(controller, onBack = pop,
                         onOpenWirelessDebugging = ::openPairingSettingsForInAppCode)
@@ -334,6 +338,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyRecentsVisibility()
+        (application as JiumiApp).domains.resume()
         controller.onAppResumed()
         controller.refresh()
     }
@@ -349,23 +354,26 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun pair() {
+    private fun pair(skipDeveloperCheck: Boolean = false) {
+        pendingSkipDeveloperCheck = skipDeveloperCheck
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            // A permission dialog the system cannot show (its permission controller frozen) is declined.
+            if (!com.ybblab.jiumi.ui.requestPermissionOrExplain(notificationPermission,
+                    Manifest.permission.POST_NOTIFICATIONS)) beginPairing(skipDeveloperCheck)
         } else {
-            beginPairing()
+            beginPairing(skipDeveloperCheck)
         }
     }
 
-    private fun beginPairing() {
-        if (controller.startPairing(PairingInput.NOTIFICATION)) openWirelessDebugging()
+    private fun beginPairing(skipDeveloperCheck: Boolean = false) {
+        if (controller.startPairing(PairingInput.NOTIFICATION)) openWirelessDebugging(skipDeveloperCheck)
     }
 
-    private fun openWirelessDebugging() {
+    private fun openWirelessDebugging(skipDeveloperCheck: Boolean = false) {
         controller.preparePairingSettings()
-        com.ybblab.jiumi.ui.openDeveloperOptions(this)
+        com.ybblab.jiumi.ui.openDeveloperOptions(this, skipDeveloperCheck = skipDeveloperCheck)
     }
 
     private fun openPairingSettingsForInAppCode() {

@@ -29,7 +29,8 @@
     "android.permission.BLUETOOTH_CONNECT",
     "android.permission.BLUETOOTH_ADVERTISE",
     "android.permission.NEARBY_WIFI_DEVICES",
-    "android.permission.UWB_RANGING"
+    "android.permission.UWB_RANGING",
+    "android.permission.ACCESS_LOCAL_NETWORK"
   ],
   "notifications": [
     "android.permission.POST_NOTIFICATIONS"
@@ -60,6 +61,10 @@
   "health": [
     "android.permission.BODY_SENSORS",
     "android.permission.BODY_SENSORS_BACKGROUND",
-    "android.permission.ACTIVITY_RECOGNITION"
+    "android.permission.ACTIVITY_RECOGNITION",
+    "android.permission.health.READ_HEART_RATE",
+    "android.permission.health.READ_OXYGEN_SATURATION",
+    "android.permission.health.READ_SKIN_TEMPERATURE",
+    "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
   ]
 }

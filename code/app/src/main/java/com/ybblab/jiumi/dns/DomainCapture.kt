@@ -41,7 +41,9 @@ class DomainCapture(private val context: Context) {
      */
     val paused: StateFlow<Boolean> = _paused.asStateFlow()
     @Volatile private var revokedAt = 0L
+    private val createdAt = android.os.SystemClock.elapsedRealtime()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val resumeAfterOtherTask = Runnable { resumeAfterOther() }
 
     init {
         runCatching {
@@ -59,7 +61,7 @@ class DomainCapture(private val context: Context) {
                     override fun onLost(network: Network) {
                         if (!others.remove(network)) return
                         _vpnPresent.value = others.isNotEmpty()
-                        if (others.isEmpty()) main.post(::resumeAfterOther)
+                        if (others.isEmpty()) main.post(resumeAfterOtherTask)
                     }
                 })
         }
@@ -75,18 +77,34 @@ class DomainCapture(private val context: Context) {
         if (on) DomainVpnService.start(context) else DomainVpnService.stop(context)
     }
 
-    /** At process start: picks recording up again if it was on and the consent still stands. */
+    /**
+     * Picks recording up again when it was enabled or paused for another VPN and consent still stands.
+     * Safe to call from both process creation (which may run in the background, where Android refuses
+     * startService) and Activity.onResume (where the start succeeds in the foreground).
+     */
     fun resume() {
-        if (_enabled.value && consentIntent() == null) DomainVpnService.start(context)
-        // Paused for a VPN that has gone since the process last ran: the callback reports any VPN up
-        // now within moments, so this waits for it before picking recording up again.
-        if (_paused.value) main.postDelayed(::resumeAfterOther, TAKEOVER_MS)
+        if (_enabled.value && !running.value && !vpnPresent.value && consentIntent() == null) {
+            DomainVpnService.start(context)
+        }
+        // Paused for a VPN that has gone since the process last ran: on cold start wait briefly for
+        // NetworkCallback to report any VPN already up; once settled, resume immediately.
+        if (_paused.value && others.isEmpty()) {
+            main.removeCallbacks(resumeAfterOtherTask)
+            val remaining = TAKEOVER_MS - (android.os.SystemClock.elapsedRealtime() - createdAt)
+            if (remaining > 0L) main.postDelayed(resumeAfterOtherTask, remaining)
+            else resumeAfterOther()
+        }
     }
 
     private fun resumeAfterOther() {
         if (!_paused.value || others.isNotEmpty()) return
         // Without the earlier consent the system would ask again; the switch offers that instead.
-        if (consentIntent() == null) setEnabled(true)
+        if (consentIntent() != null) return
+        // Keep paused when Android refuses background startService so returning to the app resumes it.
+        if (!DomainVpnService.start(context)) return
+        markPaused(false)
+        prefs.edit().putBoolean(KEY_ENABLED, true).apply()
+        _enabled.value = true
     }
 
     private fun markPaused(on: Boolean) {

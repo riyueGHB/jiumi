@@ -89,9 +89,9 @@ import com.ybblab.jiumi.ui.theme.StatusWarning
 @Composable
 fun SetupScreen(
     controller: MonitorController,
-    onPair: () -> Unit,
+    onPair: (skipDeveloperCheck: Boolean) -> Unit,
     onOpenPairingOptions: () -> Unit,
-    onOpenWirelessDebugging: () -> Unit,
+    onOpenWirelessDebugging: (skipDeveloperCheck: Boolean) -> Unit,
     onOpenNetwork: () -> Unit,
     onDone: () -> Unit
 ) {
@@ -128,7 +128,10 @@ fun SetupScreen(
     }
     // Wireless debugging lives in Developer options. USB debugging alone does not mean the Developer
     // options menu itself is unlocked on all phones, so check DEVELOPMENT_SETTINGS_ENABLED directly.
+    // On Android 17+ or restricted ROMs, this flag may be redacted to 0, so the user can also confirm
+    // Developer options is already on and proceed to pairing.
     val developer = remember(refresh) { isDeveloperOptionsEnabled(context) }
+    var developerConfirmed by rememberSaveable { mutableStateOf(false) }
     // A permission the system no longer offers to ask for is granted in the app's settings instead.
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -174,10 +177,13 @@ fun SetupScreen(
                 if (askedNotifications) R.string.setup_step_notify_settings else R.string.setup_step_notify_action,
                 done = notifications || trusted) {
                 if (askedNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) openAppSettings(context)
-                else notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else if (!requestPermissionOrExplain(notificationLauncher, Manifest.permission.POST_NOTIFICATIONS)) {
+                    // No dialog to ask with: the next tap opens Settings, where it can still be allowed.
+                    askedNotifications = true
+                }
             },
             Step(R.string.setup_step_developer_title, R.string.setup_step_developer_desc,
-                R.string.setup_step_developer_action, done = developer || trusted) {
+                R.string.setup_step_developer_action, done = developer || developerConfirmed || trusted) {
                 openAboutPhone(context)
             },
             Step(R.string.setup_step_pair_title,
@@ -190,8 +196,8 @@ fun SetupScreen(
                 }, done = paired) {
                 when {
                     connectionFailed -> controller.retryWirelessConnection()
-                    inFlow -> onOpenWirelessDebugging()
-                    else -> onPair()
+                    inFlow -> onOpenWirelessDebugging(developerConfirmed)
+                    else -> onPair(developerConfirmed)
                 }
             }
         )
@@ -280,12 +286,18 @@ fun SetupScreen(
                                         color = StatusWarning, modifier = Modifier.padding(top = 8.dp))
                                 }
                             }
+                            if (method == com.ybblab.jiumi.access.AccessMethod.WIRELESS && i == 1 &&
+                                !developer && !developerConfirmed && !trusted) {
+                                TextButton(onClick = { developerConfirmed = true; opened = null }) {
+                                    Text(stringResource(R.string.setup_step_developer_already))
+                                }
+                            }
                             if (i == steps.lastIndex && wireless) state.pairingFailure?.let {
                                 Text(stringResource(it.messageRes()), style = MaterialTheme.typography.bodySmall,
                                     color = StatusWarning, modifier = Modifier.padding(top = 8.dp))
                                 CopyPairingDiagnostics(controller)
                                 if (connectionFailed) {
-                                    TextButton(onClick = onOpenWirelessDebugging) {
+                                    TextButton(onClick = { onOpenWirelessDebugging(developerConfirmed) }) {
                                         Text(stringResource(R.string.action_open_wireless_debugging))
                                     }
                                 }

@@ -568,6 +568,7 @@
     <string name="setup_step_developer_title">Turn on Developer options</string>
     <string name="setup_step_developer_desc">In About phone, tap Build number seven times. Some phones keep it under Version.</string>
     <string name="setup_step_developer_action">Open About phone</string>
+    <string name="setup_step_developer_already">Already turned on</string>
     <string name="setup_step_pair_title">Pair with Wireless debugging</string>
     <string name="setup_step_pair_desc">Open Wireless debugging and tap “Pair device with pairing code”. Keep that dialog open and enter the six-digit code in Jiumi\'s notification.</string>
     <string name="setup_start">Get started</string>
@@ -789,6 +790,7 @@
     <string name="access_reading">Reading system state…</string>
     <string name="access_applying">Applying…</string>
     <string name="access_unknown">System state could not be confirmed.</string>
+    <string name="access_timeout">The system did not answer in time. Try again; if it keeps happening, send a problem report from Settings.</string>
     <string name="access_lock_shared">This app shares a UID with other apps. Its access cannot be changed separately; expert mode allows it.</string>
     <string name="access_lock_protected">This system identity is protected.</string>
     <string name="access_lock_users">This firewall command can affect other Android users or profiles; expert mode allows it.</string>
@@ -853,6 +855,10 @@
     <string name="access_group_locked">Read-only permissions</string>
     <string name="toast_enable_developer_first">Turn on Developer options first by tapping Build number 7 times in About phone</string>
     <string name="toast_open_developer_manually">Couldn\'t open Developer options directly. In Settings, open Developer options › Wireless debugging.</string>
+    <string name="permission_dialog_unavailable_title">Permission dialog unavailable</string>
+    <string name="permission_dialog_unavailable_text">The system couldn\'t show the permission dialog: the system component that shows it (%1$s) is unavailable, possibly frozen. Jiumi keeps working. Turn that component back on and try again; on some phones you can also allow the permission in Jiumi\'s app settings.</string>
+    <string name="permission_dialog_unavailable_text_unknown">The system couldn\'t show the permission dialog: the system component that shows it is unavailable, possibly frozen. Jiumi keeps working. Turn that component back on and try again; on some phones you can also allow the permission in Jiumi\'s app settings.</string>
+    <string name="permission_dialog_unavailable_open">Open app settings</string>
     <string name="access_network_debugging">Network debugging</string>
     <string name="access_network_hint">Already have an open ADB port? Jiumi finds it automatically.</string>
     <string name="access_network_desc">Jiumi finds an ADB port already open on this phone, such as one opened through adb tcpip or system configuration. Approve the connection on your phone if prompted.</string>

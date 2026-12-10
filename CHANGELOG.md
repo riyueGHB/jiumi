@@ -4,6 +4,14 @@ Notable changes to Jiumi, newest first. The English in-app update notes come fro
 Chinese in-app notes are supplied when preparing the release.
 Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.9.1] - 2026-12-11
+
+- Unified counting across charts, categories, and behavior totals to avoid counting system and monitor records twice. System records are prorated to the selected time range.
+- The timeline groups repeated activity from the same app up to one minute apart, including activity with different attribution tags. Groups stop at local midnight, and empty behavior totals are hidden.
+- Improved permission counts on devices that restrict app visibility. Permission, network, and background-limit reads can be retried after a timeout.
+- Fixed a freeze on Android 17 and other versions when Wireless debugging discovery responds slowly. Improved connection and startup diagnostics, and fixed a crash when requesting notifications or starting pairing with an unavailable permission controller.
+- Android 11 now imports the most recent access records kept by the system. Improved compatibility with system access records and domain monitoring.
+
 ## [0.9.0] - 2026-12-09
 
 - Added a Permissions tab to review and manage supported access and undo changes made by Jiumi.

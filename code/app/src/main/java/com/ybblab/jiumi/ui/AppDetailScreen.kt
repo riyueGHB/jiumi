@@ -148,10 +148,12 @@ internal fun AppDetailScreen(
     val list = rememberLazyListState()
     var categoryScrollIndex by rememberSaveable(key) { mutableIntStateOf(-1) }
     var categoryScrollOffset by rememberSaveable(key) { mutableIntStateOf(0) }
-    val categories = remember(detail) { detail?.monitorCategories().orEmpty() }
-    val selectedCategory = categories.firstOrNull { it.id == category }
     var restoringScroll by remember { mutableStateOf(list.firstVisibleItemIndex > 0) }
     val ledger = state.ledger
+    val categories = remember(detail, ledger, key) {
+        detail?.let { it.monitorCategories(key, ledger?.systemSlots.orEmpty(), it.from, it.to) }.orEmpty()
+    }
+    val selectedCategory = categories.firstOrNull { it.id == category }
     val app = remember(ledger, key) { ledger?.apps?.firstOrNull { it.key == key } }
     val attention = remember(ledger, key) { ledger?.attention?.firstOrNull { key in it.apps }?.id }
     var attentionFilter by rememberSaveable(key, state.shownRange) { mutableStateOf<String?>(null) }
@@ -169,7 +171,7 @@ internal fun AppDetailScreen(
         val next = detail?.let { current ->
             withContext(Dispatchers.Default) {
                 Activity.of(current.items.map { LogEntry(key, it) }, ledger?.attention.orEmpty(), listOfNotNull(app),
-                    state.window.first, state.window.second, state.spans, ledger?.systemSlots.orEmpty().filter { it.key == key },
+                    current.from, current.to, state.spans, ledger?.systemSlots.orEmpty().filter { it.key == key },
                     routineKinds = ledger?.routineKinds.orEmpty())
             }
         }
@@ -210,7 +212,8 @@ internal fun AppDetailScreen(
     }
     val runningNow = background?.takeIf { it.optString("lock").isEmpty() && it.has("running") && !it.isNull("running") }
         ?.optBoolean("running")
-    val chart = activity.takeIf { totals != null }
+    // Nothing counted, timed or not, says nothing: no card, rather than a total of none of unknown time.
+    val chart = activity?.takeIf { totals != null && (it.total > 0 || totals.total > 0) }
     val attentionIndex = 3 + listOf(managed != null, showAccess, chart != null).count { it }
     val tabsIndex = attentionIndex + if (attention != null) 1 else 0
     val density = LocalDensity.current

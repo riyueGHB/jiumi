@@ -26,6 +26,8 @@ class RootShell(context: Context) {
     private val readers = Executors.newCachedThreadPool { Thread(it, "root-shell").apply { isDaemon = true } }
     private val _state = MutableStateFlow(State.UNCHECKED)
     val state: StateFlow<State> = _state.asStateFlow()
+    @Volatile var lastDiagnostic: String? = null
+        private set
     val ready: Boolean get() = state.value == State.READY
     /** A prior successful check allows an interrupted session to try to resume after an update. */
     val wasReady: Boolean get() = prefs.getBoolean(KEY_GRANTED, false)
@@ -81,12 +83,18 @@ class RootShell(context: Context) {
 
         // Manager warnings and command output may share the stream. Only our stage markers count.
         val observed = AtomicReference(State.UNAVAILABLE)
+        val details = ArrayDeque<String>()
         val output = readers.submit {
             process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    when (line.trim()) {
+                lines.forEach { raw ->
+                    val line = raw.trim()
+                    when (line) {
                         ROOT_GRANTED -> observed.compareAndSet(State.UNAVAILABLE, State.SHELL_FAILED)
                         SHELL_READY -> observed.compareAndSet(State.SHELL_FAILED, State.READY)
+                        else -> if (line.isNotEmpty()) synchronized(details) {
+                            if (details.size >= MAX_DIAGNOSTIC_LINES) details.removeFirst()
+                            details.addLast(line.take(200))
+                        }
                     }
                 }
             }
@@ -95,13 +103,25 @@ class RootShell(context: Context) {
             process.outputStream.close()
             if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
                 output.get(2, TimeUnit.SECONDS)
-                observed.get() == State.READY && process.exitValue() == 0
+                val ok = observed.get() == State.READY && process.exitValue() == 0
+                if (ok) {
+                    lastDiagnostic = null
+                } else {
+                    val tail = synchronized(details) { details.joinToString(" | ") }.take(MAX_DIAGNOSTIC_CHARS)
+                    lastDiagnostic = "state=${observed.get()} exit=${process.exitValue()}" +
+                        (if (tail.isNotEmpty()) " output=$tail" else "")
+                    Log.w(TAG, "Root shell failed: $lastDiagnostic")
+                }
+                ok
             } else {
-                Log.w(TAG, "Root command timed out at ${observed.get()}")
+                val tail = synchronized(details) { details.joinToString(" | ") }.take(MAX_DIAGNOSTIC_CHARS)
+                lastDiagnostic = "timeout at ${observed.get()}" + (if (tail.isNotEmpty()) " output=$tail" else "")
+                Log.w(TAG, "Root command timed out: $lastDiagnostic")
                 false
             }
         } catch (error: Exception) {
             if (error is InterruptedException) Thread.currentThread().interrupt()
+            lastDiagnostic = "error at ${observed.get()}: ${error.javaClass.simpleName}"
             Log.w(TAG, "Root command failed at ${observed.get()}", error)
             false
         } finally {
@@ -125,5 +145,7 @@ class RootShell(context: Context) {
         const val ROOT_GRANTED = "__JIUMI_ROOT_GRANTED__"
         const val SHELL_READY = "__JIUMI_SHELL_READY__"
         const val AUTH_TIMEOUT_MS = 30_000L
+        const val MAX_DIAGNOSTIC_LINES = 10
+        const val MAX_DIAGNOSTIC_CHARS = 600
     }
 }

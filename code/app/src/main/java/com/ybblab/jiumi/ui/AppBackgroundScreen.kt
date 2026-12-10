@@ -58,6 +58,16 @@ internal fun AppBackgroundScreen(controller: MonitorController, labels: AppLabel
             pending = false
         }
     }
+    // Reads again, after a read that failed or gave no answer in time.
+    fun reload() {
+        if (pending) return
+        pending = true
+        failed = null
+        scope.launch {
+            state = controller.background(key)
+            pending = false
+        }
+    }
     LaunchedEffect(key, monitor.running) {
         state = controller.background(key)
         pending = false
@@ -77,7 +87,7 @@ internal fun AppBackgroundScreen(controller: MonitorController, labels: AppLabel
             Text(labels.label(key), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = Ink.primary)
             key.pkg?.let { CopyablePackageText(it, color = Ink.secondary) }
             Spacer(Modifier.height(16.dp))
-            if (current != null && lock != "monitor") {
+            if (current != null && lock != "monitor" && lock != "timeout") {
                 Card {
                     ListRow(stringResource(R.string.background_running),
                         leading = { IconTile(JiumiIcons.Activity) }) {
@@ -134,7 +144,8 @@ internal fun AppBackgroundScreen(controller: MonitorController, labels: AppLabel
             }
             when {
                 pending -> GroupFooter(stringResource(if (current == null) R.string.access_reading else R.string.access_applying))
-                current == null -> GroupFooter(stringResource(R.string.access_unknown), warning = true)
+                current == null -> Feedback(stringResource(R.string.access_unknown), ::reload)
+                lock == "timeout" -> Feedback(stringResource(R.string.access_timeout), ::reload)
                 lock == "monitor" -> GroupFooter(stringResource(R.string.background_needs_monitor))
                 lock.isNotEmpty() -> GroupFooter(stringResource(when (lock) {
                     "shared" -> R.string.access_lock_shared

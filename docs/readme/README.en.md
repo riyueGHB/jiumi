@@ -31,6 +31,13 @@ See what apps do in the foreground and background, then decide to keep, restrict
   <a href="../images/connection.en.png"><img src="../images/connection.en.png" width="196" alt="Four ways to start: wireless debugging, network debugging, Shizuku and root" /></a>
 </p>
 
+<p align="center">
+  <a href="../images/permissions.en.png"><img src="../images/permissions.en.png" width="196" alt="The Permissions tab, listing 25 kinds of access in four sections with how many apps have each" /></a>&nbsp;
+  <a href="../images/capability.en.png"><img src="../images/capability.en.png" width="196" alt="One access, with apps split into manageable, system managed and not granted" /></a>&nbsp;
+  <a href="../images/changed-apps.en.png"><img src="../images/changed-apps.en.png" width="196" alt="Changed apps, listing each change still in effect with Undo" /></a>&nbsp;
+  <a href="../images/app-profile.en.png"><img src="../images/app-profile.en.png" width="196" alt="App profile with target SDK, APK size, signing and components" /></a>
+</p>
+
 <p align="center"><sub>These screens use sample data. The apps and addresses are invented. Tap an image to enlarge it.</sub></p>
 
 ## Features
@@ -55,6 +62,23 @@ See what apps do in the foreground and background, then decide to keep, restrict
 | Notifications | While monitoring, a notification shows how long it has run, with a stop button; turn it off in Settings › Notifications. With Show summary on, it shows the session’s **accesses and how many were in the background**, naming no app. With Attention alerts on, you are notified when an app newly raises an item that needs attention, once per app and item in a session. |
 | Log export | In Settings › Logs › Export logs, save records for a selected time range as a ZIP containing CSV files and an analysis summary. From an app’s details, export its records, profile and APKs separately. |
 
+## Permissions
+
+The Permissions tab sorts **25 kinds of access** into Common, Network and background, Special access and System managed, and lists which apps have each one on, which the system sets, and which asked for it and were not granted. Every change starts with you, asks first, and can be undone.
+
+<p align="center">
+  <a href="../images/access-off.en.png"><img src="../images/access-off.en.png" width="250" alt="Website demo showing the confirmation before turning off an app's location" /></a>&nbsp;
+  <a href="../images/access-undo.en.png"><img src="../images/access-undo.en.png" width="250" alt="Website demo listing each change before it is undone" /></a>
+</p>
+
+| Feature | What you can do |
+| --- | --- |
+| Overview | **Common**: location, camera, microphone, contacts, photos and media, phone, SMS, calendar, nearby devices, notifications, health and clipboard. **Network and background**: internet, background activity, battery exemption, exact alarms and starting at boot. **Special access**: overlay, install apps, all files, usage access, modify settings and full-screen notifications. **System managed**: accessibility and notification access. Each has a short explanation and the number of apps that have it on. |
+| One access | Shows how many apps have it on and off and which permissions it covers. Apps are grouped as Manageable, System managed and Not granted: switch manageable ones off or back on; those set by the system, the maker or a default app are read only, and the System managed section links to system settings. |
+| Confirm first | Before turning access off or restoring it, a dialog names the app and the exact permissions. Background limits, battery exemption and Force stop ask first too. |
+| Changed apps | Lists each change Jiumi made that is still in effect: permissions, special access, network, background limits, battery exemption and disabled state. Undo on each app restores them one by one after you confirm, and says what could not be restored. |
+| Network restrictions | Lists the apps whose network access Jiumi turned off. |
+
 ## Manage apps
 
 Apps are grouped by source. Open an app's details to review its activity and decide whether to make a change. App management actions start with you. After each change, Jiumi reads the state back from Android to confirm it took effect, and shows the reason if Android refuses.
@@ -68,8 +92,8 @@ Apps are grouped by source. Open an app's details to review its activity and dec
 | Action | What happens |
 | --- | --- |
 | Permissions | Use the Permissions tab to review apps by access and manage supported permissions, or turn permissions off or on in an app's details. Manageable permissions turns them all off at once; turning it back on restores only the permissions Jiumi turned off. Permissions the system locks are shown as read only. |
-| Background limits | Adjust an app’s standby bucket and battery optimization exemption in its details. Undo changes still in effect under Permissions › Changed apps. |
-| App profile | View read-only version, installation, signing and app component information. |
+| Background limits | In an app’s details, see whether it is running, force stop it, put it in Android’s restricted standby bucket, or remove its battery exemption. Only restrictions Jiumi set can be lifted; undo changes still in effect under Permissions › Changed apps. |
+| App profile | View read-only version, target SDK, install and update times, APK size, signing certificate, apps with the same signer, native libraries and app components. Filter components by starts at boot, exported (other apps can call them directly) and disabled. |
 | Network access | On supported devices, block or restore network access for a single app with Android's own firewall, without using the VPN slot. The switch is locked with a reason when the app shares a UID with other apps, the rule was set by another tool, or Jiumi cannot confirm that only this app is affected. |
 | Disable or enable | Disabling applies to the current user and keeps the app and its data. Enable it again under Apps › Disabled. Disabled apps carry a snowflake badge. |
 | Re-enabled | When Jiumi finds an app it disabled has been enabled again, it marks the app Re-enabled in the list and its details. The timeline records when Jiumi detected the change. Turn on Settings › App management › Disable again when re-enabled to have Jiumi disable it again. |
