@@ -243,7 +243,7 @@
     <string name="key_reason">启动原因</string>
     <string name="key_component">组件</string>
     <plurals name="records_count">
-        <item quantity="other">%1$s 条</item>
+        <item quantity="other">%1$s 条记录</item>
     </plurals>
     <string name="badge_not_in_use">在后台进行</string>
     <string name="badge_locked">熄屏时进行</string>
@@ -560,6 +560,7 @@
     <string name="setup_step_developer_title">打开开发者选项</string>
     <string name="setup_step_developer_desc">在「关于手机」里连点「版本号」7 次；有的手机在「版本信息」里。</string>
     <string name="setup_step_developer_action">去「关于手机」</string>
+    <string name="setup_step_developer_already">我已开启，下一步</string>
     <string name="setup_step_pair_title">无线调试配对</string>
     <string name="setup_step_pair_desc">打开「无线调试」，点「使用配对码配对设备」；弹窗别关，在揪咪的通知里输入 6 位配对码。</string>
     <string name="setup_start">开始使用</string>
@@ -780,6 +781,7 @@
     <string name="access_reading">正在读取系统状态…</string>
     <string name="access_applying">正在应用…</string>
     <string name="access_unknown">无法确认系统状态。</string>
+    <string name="access_timeout">系统没有及时回应。请重试；如果一直这样，请在设置里发送问题报告。</string>
     <string name="access_lock_shared">此应用与其他应用共用 UID，无法单独控制；开启专家模式后可以改动。</string>
     <string name="access_lock_protected">此系统身份受保护。</string>
     <string name="access_lock_users">此防火墙命令可能影响其他用户或工作资料；开启专家模式后可以改动。</string>
@@ -844,6 +846,10 @@
     <string name="access_group_locked">只读权限</string>
     <string name="toast_enable_developer_first">请先在「关于手机」中连点版本号 7 次开启开发者选项</string>
     <string name="toast_open_developer_manually">系统未允许直接跳转，请在设置中打开「开发者选项 › 无线调试」</string>
+    <string name="permission_dialog_unavailable_title">无法弹出授权对话框</string>
+    <string name="permission_dialog_unavailable_text">系统没能弹出授权对话框：负责它的系统组件（%1$s）不可用，可能已被冻结。揪咪可以继续使用。请解冻该组件后再试；部分手机也可以在揪咪的应用设置里手动允许该权限。</string>
+    <string name="permission_dialog_unavailable_text_unknown">系统没能弹出授权对话框：负责它的系统组件不可用，可能已被冻结。揪咪可以继续使用。请解冻该组件后再试；部分手机也可以在揪咪的应用设置里手动允许该权限。</string>
+    <string name="permission_dialog_unavailable_open">打开应用设置</string>
     <string name="access_network_debugging">网络调试</string>
     <string name="access_network_hint">手机已开启 ADB 端口？揪咪会自动查找</string>
     <string name="access_network_desc">手机已开启 ADB 端口时，揪咪会自动查找。端口可以由 adb tcpip 或系统配置开启。需要授权时，请在手机上确认。</string>

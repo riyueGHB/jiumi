@@ -5,6 +5,7 @@ package com.ybblab.jiumi.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -102,12 +103,15 @@ fun openAboutPhone(context: Context): Boolean =
 fun openDeveloperOptions(
     context: Context,
     highlightKey: String = KEY_WIRELESS_DEBUGGING,
-    adjacent: Boolean = false
+    adjacent: Boolean = false,
+    skipDeveloperCheck: Boolean = false
 ) {
     // In split screen, Settings takes the other half so Jiumi stays beside it.
     val extra = if (adjacent) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0
     val localized = ContextCompat.getContextForLanguage(context)
-    if (!isDeveloperOptionsEnabled(context)) {
+    // On Android 17+ or restricted custom ROMs, DEVELOPMENT_SETTINGS_ENABLED may be redacted to 0.
+    // Only redirect to About phone when the flag is reliable and the user has not confirmed it is on.
+    if (!skipDeveloperCheck && Build.VERSION.SDK_INT < 37 && !isDeveloperOptionsEnabled(context)) {
         openAboutPhone(context)
         Toast.makeText(localized, localized.getString(R.string.toast_enable_developer_first), Toast.LENGTH_LONG).show()
         return

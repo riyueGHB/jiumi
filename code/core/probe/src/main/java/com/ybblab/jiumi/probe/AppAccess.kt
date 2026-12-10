@@ -101,8 +101,21 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         }
     }
 
-    private fun command(vararg args: String): String? =
-        runCatching { Shell.run(args.toList()) }.getOrNull()?.takeIf { it.exitCode == 0 }?.output?.trimEnd()
+    /**
+     * Runs a platform command. A slow or failed one is logged by its first words only (no package
+     * names), so a problem report says which of the system's commands kept a page waiting.
+     */
+    private fun command(vararg args: String): String? {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = runCatching { Shell.run(args.toList()) }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+        val failure = result.exceptionOrNull()
+        if (failure != null || elapsed >= SLOW_COMMAND_MS) {
+            ProbeMain.log("access command ${commandHead(args.toList())}: ${elapsed} ms" +
+                (failure?.let { ", ${it.javaClass.simpleName}: ${it.message}" } ?: ", exit ${result.getOrNull()?.exitCode}"))
+        }
+        return result.getOrNull()?.takeIf { it.exitCode == 0 }?.output?.trimEnd()
+    }
 
     private fun target(pkg: String, uid: Int, user: Int, expert: Boolean): Target? {
         if (uid < 0 || uid / USER_RANGE != user) return null
@@ -493,6 +506,26 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         command("settings", "--user", "$user", "get", "secure", "enabled_notification_listeners")?.let {
             out.put("listeners", JSONArray(componentPackages(it)))
         }
+        // Per-app firewall uses connectivity chain3 (Android 13/14+ Connectivity mainline); absent on older builds.
+        out.put("networkSupported", connectivity("get-chain3-enabled")?.trim() in setOf("chain:enabled", "chain:disabled"))
+        return out
+    }
+
+    /**
+     * Requested and granted permissions of [packages] for [user], read as the shell, which every app
+     * is visible to: some phones hide most apps from Jiumi itself unless it holds their own app-list
+     * permission. Only [wanted] permissions are listed; a package that cannot be read is left out.
+     */
+    fun packagePermissions(user: Int, packages: List<String>, wanted: Set<String>): JSONObject {
+        val out = JSONObject()
+        if (user != 0) return out
+        for (pkg in packages) {
+            val info = runCatching { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull() ?: continue
+            val app = info.applicationInfo ?: continue
+            val (requested, granted) = requestedPermissions(info.requestedPermissions, info.requestedPermissionsFlags, wanted)
+            out.put(pkg, JSONObject().put("uid", app.uid).put("flags", app.flags)
+                .put("requested", JSONArray(requested)).put("granted", JSONArray(granted)))
+        }
         return out
     }
 
@@ -538,6 +571,23 @@ internal class AppAccess(context: Context, directory: File, private val self: St
             }
         }
 
+        /**
+         * The [wanted] permissions among [requested], and those of them the flags mark granted, as
+         * PackageInfo reports them (requestedPermissionsFlags runs alongside requestedPermissions).
+         */
+        fun requestedPermissions(requested: Array<String>?, flags: IntArray?, wanted: Set<String>): Pair<List<String>, List<String>> {
+            val names = requested.orEmpty()
+            val asked = names.filter { it in wanted }.distinct()
+            val granted = names.indices.filter { i ->
+                names[i] in wanted && ((flags?.getOrNull(i) ?: 0) and REQUESTED_PERMISSION_GRANTED) != 0
+            }.map { names[it] }.distinct()
+            return asked to granted
+        }
+
+        /** A command's first words, without package names or other arguments, for the log. */
+        fun commandHead(args: List<String>): String =
+            args.takeWhile { !it.startsWith("-") && !PACKAGE.matches(it) }.take(3).joinToString(" ")
+
         /** The package names an `appops query-op` answer lists, one per line. */
         fun packageLines(output: String): List<String> =
             output.lineSequence().map(String::trim).filter(PACKAGE::matches).distinct().toList()
@@ -561,6 +611,9 @@ internal class AppAccess(context: Context, directory: File, private val self: St
         const val BATTERY_USER = "user"
         const val BATTERY_NONE = "none"
         private const val USER_RANGE = 100_000
+        /** PackageInfo.REQUESTED_PERMISSION_GRANTED, kept here so the parsing above runs without the framework. */
+        private const val REQUESTED_PERMISSION_GRANTED = 2
+        private const val SLOW_COMMAND_MS = 3_000L
         private val backgroundActions = setOf("background", "forceStop", "bucketRestrict", "bucketRestore", "batteryRemove",
             "batteryRestore")
         private val actions = setOf("permissions", "allow", "deny", "denyAll", "restoreAll", "network", "networkAllow", "networkDeny",

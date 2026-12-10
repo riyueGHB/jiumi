@@ -231,6 +231,7 @@ internal fun CapabilityScreen(controller: MonitorController, labels: AppLabels, 
         )
     }
 
+    val networkUnsupported = def.kind == CapabilityKind.NETWORK && snapshot?.reported?.networkSupported == false
     SubScreen(capabilityLabel(def), onBack) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp)) {
             item(key = "about") {
@@ -239,6 +240,10 @@ internal fun CapabilityScreen(controller: MonitorController, labels: AppLabels, 
                     val on = all.count { pending[it.key.pkg] ?: it.holding }
                     on to all.size - on
                 })
+                if (networkUnsupported) {
+                    GroupFooter(stringResource(R.string.access_lock_unsupported), warning = true)
+                    Spacer(Modifier.height(16.dp))
+                }
             }
             when {
                 snapshot == null -> item(key = "loading") {
@@ -270,7 +275,9 @@ internal fun CapabilityScreen(controller: MonitorController, labels: AppLabels, 
                 }
             }
             item(key = "footer") {
-                if (def.editable && !monitor.running) GroupFooter(stringResource(R.string.capability_change_needs_monitor), warning = true)
+                if (def.editable && !networkUnsupported && !monitor.running) {
+                    GroupFooter(stringResource(R.string.capability_change_needs_monitor), warning = true)
+                }
                 if (def.kind == CapabilityKind.ACCESSIBILITY || def.kind == CapabilityKind.LISTENER) {
                     Spacer(Modifier.height(12.dp))
                     Card {

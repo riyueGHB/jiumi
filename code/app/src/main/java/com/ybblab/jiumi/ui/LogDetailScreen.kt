@@ -131,7 +131,11 @@ fun LogDetailScreen(
             }
 
             fieldSection(R.string.log_section_time) { timeFields(item) }
-            fieldSection(R.string.log_section_caller) { callerFields(entry.key, head, routine) }
+            fieldSection(R.string.log_section_caller) {
+                // A merged entry may hold several of the app's attribution tags: name each once.
+                val tags = segment?.members?.mapNotNull { (it as? TimelineItem.AccessItem)?.access?.attr }?.distinct()
+                callerFields(entry.key, head, routine, tags)
+            }
             fieldSection(R.string.log_section_behavior) { behaviorFields(head, ledger?.groupOf.orEmpty(), destinations.size) }
             // Method calls the system noted as this same access, counted with it rather than again.
             fieldSection(R.string.log_section_same_action) {
@@ -227,7 +231,7 @@ private fun timeFields(item: TimelineItem): List<Field> = buildList {
 }
 
 @Composable
-private fun callerFields(key: AppKey, head: TimelineItem, routine: Boolean): List<Field> = buildList {
+private fun callerFields(key: AppKey, head: TimelineItem, routine: Boolean, tags: List<String>? = null): List<Field> = buildList {
     key.pkg?.let { add(Field(stringResource(R.string.key_package), it, code = true, copyable = true)) }
     add(Field("UID", key.uid.toString(), code = true))
     when (head) {
@@ -236,7 +240,9 @@ private fun callerFields(key: AppKey, head: TimelineItem, routine: Boolean): Lis
             if (head.call.pid > 0) add(Field("PID", head.call.pid.toString(), code = true))
             head.call.thread?.let { add(Field(stringResource(R.string.key_thread), it, code = true)) }
         }
-        is TimelineItem.AccessItem -> head.access.attr?.let { add(Field(stringResource(R.string.key_attribution), it, code = true)) }
+        is TimelineItem.AccessItem -> (tags ?: listOfNotNull(head.access.attr)).takeIf { it.isNotEmpty() }?.let {
+            add(Field(stringResource(R.string.key_attribution), it.joinToString("\n"), code = true))
+        }
         is TimelineItem.ProcessItem -> {
             add(Field(stringResource(R.string.key_process), head.start.process, code = true))
             add(Field("PID", head.start.pid.toString(), code = true))

@@ -60,6 +60,8 @@ class ShizukuShell(private val context: Context) {
     private val launcher = java.io.File(context.applicationInfo.nativeLibraryDir, "libjiumi_shell.so")
     private val _state = MutableStateFlow(ShizukuState())
     val state: StateFlow<ShizukuState> = _state.asStateFlow()
+    @Volatile var lastDiagnostic: String? = null
+        private set
     private val bindLock = Any()
     private val generation = AtomicLong()
     @Volatile private var service: IShizukuShellService? = null
@@ -144,16 +146,22 @@ class ShizukuShell(private val context: Context) {
             val remote = bind() ?: return Result.Failed(refresh().unavailable ?: ShizukuFailure.SERVICE)
             val result = remote.execute(command, timeoutMs)
             when (result.status) {
-                0 -> Result.Completed(result.exitCode, result.output)
+                0 -> {
+                    lastDiagnostic = null
+                    Result.Completed(result.exitCode, result.output)
+                }
                 IShizukuShellService.ERROR_IDENTITY -> {
+                    lastDiagnostic = "helper refused current identity"
                     Log.w(TAG, "Shizuku helper refused to run with its current identity")
                     Result.Failed(ShizukuFailure.SERVICE)
                 }
                 IShizukuShellService.ERROR_TIMEOUT -> {
+                    lastDiagnostic = "command timed out after ${timeoutMs}ms"
                     Log.w(TAG, "Shizuku helper command timed out after ${timeoutMs}ms")
                     Result.Failed(ShizukuFailure.COMMAND)
                 }
                 else -> {
+                    lastDiagnostic = "command execute failed status=${result.status}"
                     Log.w(TAG, "Shizuku helper could not run the command (status=${result.status})")
                     Result.Failed(ShizukuFailure.COMMAND)
                 }
@@ -161,6 +169,7 @@ class ShizukuShell(private val context: Context) {
         } catch (error: Exception) {
             release()
             if (error is InterruptedException) Thread.currentThread().interrupt()
+            lastDiagnostic = "helper connection error: ${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}"
             Log.w(TAG, "Shizuku helper connection failed: ${error.javaClass.simpleName}")
             Result.Failed(refresh().unavailable ?: ShizukuFailure.SERVICE)
         }
@@ -183,6 +192,7 @@ class ShizukuShell(private val context: Context) {
         connection = callback
         Shizuku.bindUserService(serviceArgs, callback)
         if (!latch.await(BIND_TIMEOUT_S, TimeUnit.SECONDS)) {
+            lastDiagnostic = "bindUserService timed out after ${BIND_TIMEOUT_S}s"
             Log.w(TAG, "Shizuku helper did not connect within ${BIND_TIMEOUT_S}s")
             release()
             return@synchronized null
@@ -190,7 +200,10 @@ class ShizukuShell(private val context: Context) {
         service?.takeIf { it.asBinder().isBinderAlive }?.let { helper ->
             val uid = helper.uid
             if (uid == SHELL_UID || uid == ROOT_UID) return@synchronized helper
+            lastDiagnostic = "helper returned unsupported uid=$uid"
             Log.w(TAG, "Shizuku helper has an unsupported identity")
+        } ?: run {
+            lastDiagnostic = "helper disconnected before binder was ready"
         }
         release()
         null

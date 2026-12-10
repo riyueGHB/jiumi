@@ -31,6 +31,13 @@ Sieh, was Apps im Vorder- und Hintergrund tun, und entscheide, ob du sie behält
   <a href="../images/connection.en.png"><img src="../images/connection.en.png" width="196" alt="Vier Startmethoden: drahtloses Debugging, Netzwerk-Debugging, Shizuku und Root" /></a>
 </p>
 
+<p align="center">
+  <a href="../images/permissions.en.png"><img src="../images/permissions.en.png" width="196" alt="Der Tab „Berechtigungen“ mit 25 Zugriffsarten in vier Gruppen" /></a>&nbsp;
+  <a href="../images/capability.en.png"><img src="../images/capability.en.png" width="196" alt="Ein Zugriff, mit Apps aufgeteilt in verwaltbar, vom System verwaltet und nicht gewährt" /></a>&nbsp;
+  <a href="../images/changed-apps.en.png"><img src="../images/changed-apps.en.png" width="196" alt="Geänderte Apps mit jeder noch wirksamen Änderung und Rückgängig" /></a>&nbsp;
+  <a href="../images/app-profile.en.png"><img src="../images/app-profile.en.png" width="196" alt="App-Profil mit Ziel-SDK, APK-Größe, Signatur und Komponenten" /></a>
+</p>
+
 <p align="center"><sub>Diese Ansichten zeigen Beispieldaten. Apps und Adressen sind erfunden. Tippe auf ein Bild, um es zu vergrößern.</sub></p>
 
 ## Funktionen
@@ -54,6 +61,23 @@ Sieh, was Apps im Vorder- und Hintergrund tun, und entscheide, ob du sie behält
 | Ausnahmeliste der Überwachung | Wähle unter **Settings › Monitoring › Monitoring allowlist** Apps, die nicht überwacht werden. Jiumi legt für sie keine neuen Einträge an und blendet vorhandene aus. Nach dem Entfernen erscheinen sie wieder. Aktivität aus der Ausnahmezeit wird nicht nachgetragen. |
 | Benachrichtigungen | Während der Überwachung zeigt eine Benachrichtigung die Laufzeit und eine Schaltfläche zum Beenden an. Unter **Settings › Notifications** kannst du sie abschalten. Mit **Show summary** zeigt sie **die Zugriffe der Sitzung und deren Anteil im Hintergrund**, ohne App-Namen. Mit **Attention alerts** erhältst du bei einer neu erkannten Auffälligkeit eine Benachrichtigung, einmal je App und Auffälligkeit pro Sitzung. |
 | Protokollexport | Speichere unter **Settings › Logs › Export logs** die Einträge für einen ausgewählten Zeitraum als ZIP-Archiv mit CSV-Dateien. |
+
+## Berechtigungen
+
+Der Tab „Berechtigungen“ ordnet **25 Zugriffsarten** in Allgemein, Netzwerk und Hintergrund, Spezieller Zugriff und Vom System verwaltet und zeigt, welche Apps sie aktiviert haben, welche das System festlegt und welche sie angefordert, aber nicht erhalten haben. Jede Änderung geht von dir aus, wird vorher bestätigt und lässt sich rückgängig machen.
+
+<p align="center">
+  <a href="../images/access-off.en.png"><img src="../images/access-off.en.png" width="250" alt="Website-Demo: Bestätigung vor dem Deaktivieren des Standorts einer App" /></a>&nbsp;
+  <a href="../images/access-undo.en.png"><img src="../images/access-undo.en.png" width="250" alt="Website-Demo: Liste jeder Änderung vor dem Rückgängigmachen" /></a>
+</p>
+
+| Funktion | Was du sehen oder tun kannst |
+| --- | --- |
+| Überblick | **Allgemein**: Standort, Kamera, Mikrofon, Kontakte, Fotos und Medien, Telefon, SMS, Kalender, Geräte in der Nähe, Benachrichtigungen, Gesundheit und Zwischenablage. **Netzwerk und Hintergrund**: Internet, Hintergrundaktivität, Akku-Ausnahme, exakte Wecker und Start beim Hochfahren. **Spezieller Zugriff**: Über anderen Apps einblenden, Apps installieren, alle Dateien, Nutzungszugriff, Systemeinstellungen ändern und Vollbildbenachrichtigungen. **Vom System verwaltet**: Bedienungshilfen und Benachrichtigungszugriff. Jeder Eintrag hat eine kurze Erklärung und die Zahl der Apps, die ihn aktiviert haben. |
+| Ein Zugriff | Zeigt, wie viele Apps ihn aktiviert und deaktiviert haben und welche Berechtigungen er umfasst. Apps sind gruppiert in Verwaltbar, Vom System verwaltet und Nicht gewährt: Verwaltbare schaltest du aus oder wieder ein; was System, Hersteller oder eine Standard-App festlegt, ist schreibgeschützt, und die Systemgruppe verlinkt auf die Systemeinstellungen. |
+| Erst bestätigen | Vor dem Deaktivieren oder Wiederherstellen nennt ein Dialog die App und die genauen Berechtigungen. Hintergrundlimits, Akku-Ausnahme und Beenden erzwingen fragen ebenfalls nach. |
+| Geänderte Apps | Listet jede noch wirksame Änderung von Jiumi auf: Berechtigungen, spezieller Zugriff, Netzwerk, Hintergrundlimits, Akku-Ausnahme und Deaktivierung. Rückgängig stellt nach Bestätigung alles einzeln wieder her, prüft es und nennt, was nicht wiederhergestellt werden konnte. |
+| Netzwerkbeschränkungen | Listet die Apps, deren Netzwerkzugriff Jiumi deaktiviert hat. |
 
 ## Apps verwalten
 

@@ -5,7 +5,7 @@ package com.ybblab.jiumi.probe
 
 /** Contract shared by the app and the shell-identity monitor started from the same APK. */
 object ProbeProtocol {
-    const val VERSION = 28
+    const val VERSION = 29
     const val STOP_PARTIAL_TRACE = "partial_trace"
     const val SHELL_UID = 2000
     const val MAIN_CLASS = "com.ybblab.jiumi.probe.ProbeMain"
@@ -18,6 +18,8 @@ object ProbeProtocol {
     const val EXTRA_PROTOCOL = "probe_protocol"
     const val EXTRA_SOURCE = "probe_source"
     const val EXTRA_UPDATED_AT = "probe_updated_at"
+    /** Packages per packagePermissions call, so one answer stays well within a binder transaction. */
+    const val MAX_PERMISSION_PACKAGES = 100
 
     fun dataDirectory(packageName: String): String = "/data/local/tmp/$packageName"
 }

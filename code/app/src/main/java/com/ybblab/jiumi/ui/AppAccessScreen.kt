@@ -119,6 +119,21 @@ fun AppAccessScreen(controller: MonitorController, labels: AppLabels, key: AppKe
             opsPending = false
         }
     }
+    // Reads everything again, after a read that failed or gave no answer in time.
+    fun reload() {
+        if (pending) return
+        pending = true
+        policySaveFailed = false
+        lastAction = readAction to ""
+        scope.launch {
+            state = controller.appAccess(key, readAction)
+            pending = false
+            if (kind == AccessKind.PERMISSIONS) {
+                opsPending = true
+                readOps(state)
+            }
+        }
+    }
     LaunchedEffect(key, kind, monitor.running, managed?.verifiedBoot) {
         state = controller.appAccess(key, readAction)
         pending = false
@@ -211,7 +226,7 @@ fun AppAccessScreen(controller: MonitorController, labels: AppLabels, key: AppKe
                 GroupFooter(stringResource(R.string.access_warn_shared, peers), warning = true)
             } else GroupTitle(stringResource(R.string.access_scope))
         }
-        if (single && (readable || lock.isNotEmpty() && lock != "unknown" && lock != "monitor")) {
+        if (single && (readable || lock.isNotEmpty() && lock !in setOf("unknown", "monitor", "timeout"))) {
             val allowedBySystem = state?.optBoolean("allowed") == true
             // The switch can clear a saved restriction that's still waiting to be restored.
             val allowSelected = allowedBySystem && trackedInstallation == null
@@ -289,9 +304,8 @@ fun AppAccessScreen(controller: MonitorController, labels: AppLabels, key: AppKe
 
         when {
             pending -> GroupFooter(stringResource(if (lastAction.first == readAction) R.string.access_reading else R.string.access_applying))
-            !readable && (lock.isEmpty() || lock == "unknown") -> {
-                Feedback(stringResource(R.string.access_unknown)) { refresh(readAction) }
-            }
+            lock == "timeout" -> Feedback(stringResource(R.string.access_timeout), ::reload)
+            !readable && (lock.isEmpty() || lock == "unknown") -> Feedback(stringResource(R.string.access_unknown), ::reload)
             lock.isNotEmpty() -> GroupFooter(stringResource(when (lock) {
                 "shared" -> R.string.access_lock_shared
                 "protected" -> R.string.access_lock_protected
@@ -373,7 +387,7 @@ private fun OpsGroup(ops: JSONObject?, rules: List<OpRule>, pending: Boolean, on
 }
 
 @Composable
-private fun Feedback(message: String, retry: () -> Unit) {
+internal fun Feedback(message: String, retry: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = StatusWarning)
         ActionText(stringResource(R.string.update_retry), onClick = retry)

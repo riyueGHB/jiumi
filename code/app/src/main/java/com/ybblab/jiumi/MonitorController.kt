@@ -4,6 +4,7 @@
 package com.ybblab.jiumi
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Process
 import android.os.SystemClock
@@ -725,8 +726,31 @@ class MonitorController(
             }
             return@withContext offline.put("rows", org.json.JSONArray(rows))
         }
+        if (action in ACCESS_READS) {
+            return@withContext monitorRead(ACCESS_READ_TIMEOUT_MS) {
+                org.json.JSONObject(service.appAccess(pkg, key.uid, action, permission, local.value.expertMode))
+            }.orTimeout()
+        }
         runCatching { org.json.JSONObject(service.appAccess(pkg, key.uid, action, permission, local.value.expertMode)) }.getOrNull()
     }
+
+    /**
+     * A read from the monitor that has not answered within [timeoutMs] is given up, so a page never
+     * waits on it for good: [Result.failure] with [MonitorReadTimeout] then, while the call itself is
+     * left to finish on its own. Any other failure of [read] is returned as it is.
+     */
+    private suspend fun <T> monitorRead(timeoutMs: Long, read: () -> T): Result<T> {
+        val call = scope.async(Dispatchers.IO) { runCatching(read) }
+        return withTimeoutOrNull(timeoutMs) { call.await() } ?: Result.failure<T>(MonitorReadTimeout()).also {
+            android.util.Log.w(TAG, "monitor read gave no answer in $timeoutMs ms")
+        }
+    }
+
+    private class MonitorReadTimeout : Exception()
+
+    /** An access read's answer; "timeout" when the monitor did not answer in time, null for any other failure. */
+    private fun Result<JSONObject>.orTimeout(): JSONObject? =
+        getOrElse { if (it is MonitorReadTimeout) JSONObject().put("lock", ACCESS_TIMEOUT) else null }
 
     /**
      * Reads ("background") or changes how [key] may run in the background: "forceStop", "bucketRestrict",
@@ -737,6 +761,11 @@ class MonitorController(
         val pkg = key.pkg ?: return@withContext null
         val service = if (action == "background") probe.service.value ?: return@withContext JSONObject().put("lock", "monitor")
             else ensureMonitor() ?: return@withContext JSONObject().put("lock", "monitor")
+        if (action == "background") {
+            return@withContext monitorRead(ACCESS_READ_TIMEOUT_MS) {
+                JSONObject(service.appAccess(pkg, key.uid, action, "", local.value.expertMode))
+            }.orTimeout()
+        }
         runCatching { JSONObject(service.appAccess(pkg, key.uid, action, "", local.value.expertMode)) }.getOrNull()
     }
 
@@ -748,7 +777,7 @@ class MonitorController(
     /** Which apps hold each special access, as the monitor reads it; null when it is not running. See IProbeService.capabilities. */
     suspend fun capabilities(ops: Collection<String>): JSONObject? = withContext(Dispatchers.IO) {
         val service = probe.service.value ?: return@withContext null
-        runCatching { JSONObject(service.capabilities(ops.joinToString(","))) }.getOrNull()
+        monitorRead(CAPABILITIES_TIMEOUT_MS) { JSONObject(service.capabilities(ops.joinToString(","))) }.getOrNull()
     }
 
     /** One app changed from here, with each change still in effect; see [changedApps]. */
@@ -780,7 +809,7 @@ class MonitorController(
      */
     suspend fun changedApps(): Changes = withContext(Dispatchers.IO) {
         val service = probe.service.value
-        val owned = service?.let { s -> runCatching { org.json.JSONArray(s.ownedChanges()) }.getOrNull() }
+        val owned = service?.let { s -> monitorRead(CAPABILITIES_TIMEOUT_MS) { org.json.JSONArray(s.ownedChanges()) }.getOrNull() }
         val byPkg = LinkedHashMap<String, ChangedApp>()
         fun strings(a: org.json.JSONArray?) = a?.let { List(it.length(), it::getString) }.orEmpty()
         owned?.let { rows ->
@@ -859,7 +888,8 @@ class MonitorController(
                 repeat(2) {
                     val edits = synchronized(_access) { accessEdits }
                     val snapshot = kotlinx.coroutines.coroutineScope {
-                        val packages = async { com.ybblab.jiumi.data.Capabilities.installed(context) }
+                        val shell = keptShellPackages().ifEmpty { freshShellPackages().orEmpty() }
+                        val packages = async { accessPackages(shell) }
                         val reported = async { capabilities(com.ybblab.jiumi.data.Capabilities.ops) }
                         val changes = async { changedApps() }
                         val launchable = async {
@@ -867,7 +897,9 @@ class MonitorController(
                                 context.packageManager.queryIntentActivities(
                                     android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
                                     .mapTo(HashSet()) { it.activityInfo.packageName }
-                            }.getOrDefault(emptySet<String>())
+                            }.getOrDefault(emptySet<String>()) +
+                                // The phone may hide the launcher's apps from this app as well; the monitor sees them.
+                                shell.filter { it.launcher == true }.map { it.pkg }
                         }
                         com.ybblab.jiumi.data.AccessSnapshot(packages.await().associateBy { it.packageName },
                             accessGroups, reported.await()?.let(com.ybblab.jiumi.data.ReportedAccess::parse), changes.await(),
@@ -883,6 +915,40 @@ class MonitorController(
             }
         }
     }
+
+    /**
+     * The installed apps with their permissions, for the access pages. Some phones hide most apps from
+     * this app unless it holds their own app-list permission; those the monitor lists in [shell] are
+     * read through the monitor, else one by one, so none goes uncounted.
+     */
+    private suspend fun accessPackages(shell: List<com.ybblab.jiumi.data.ShellPackage>): List<PackageInfo> {
+        val visible = com.ybblab.jiumi.data.Capabilities.installed(context)
+        val hidden = com.ybblab.jiumi.data.Capabilities.hidden(visible.mapTo(HashSet()) { it.packageName }, shell, context.packageName)
+        if (hidden.isEmpty()) return visible
+        val reported = reportedPackages(hidden)
+        val read = reported.mapTo(HashSet()) { it.packageName }
+        val direct = hidden.filterNot { it in read }.mapNotNull { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull()
+        }
+        android.util.Log.i(TAG, "access packages: ${visible.size} visible, ${hidden.size} hidden, ${reported.size} from the monitor, ${direct.size} direct")
+        return visible + (reported + direct).filter { com.ybblab.jiumi.data.Capabilities.counted(context, it) }
+    }
+
+    /** [packages] as the monitor reads them, for the access pages; empty while it is not running. */
+    private suspend fun reportedPackages(packages: List<String>): List<PackageInfo> {
+        val service = probe.service.value ?: return emptyList()
+        val wanted = com.ybblab.jiumi.data.Capabilities.wantedPermissions(accessGroups).joinToString(",")
+        return packages.chunked(com.ybblab.jiumi.probe.ProbeProtocol.MAX_PERMISSION_PACKAGES).flatMap { batch ->
+            monitorRead(ACCESS_READ_TIMEOUT_MS) {
+                com.ybblab.jiumi.data.ReportedPackage.parse(JSONObject(service.packagePermissions(batch.joinToString(","), wanted)))
+            }.getOrNull().orEmpty().map(com.ybblab.jiumi.data.Capabilities::packageInfo)
+        }
+    }
+
+    /** [pkg] with its permissions as they are now, from this app or, when the phone hides it, from the monitor. */
+    private suspend fun accessPackage(pkg: String): PackageInfo? =
+        runCatching { context.packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull()
+            ?: reportedPackages(listOf(pkg)).firstOrNull()
 
     private val accessGroups by lazy { com.ybblab.jiumi.data.Capabilities.groupsOf(context) }
 
@@ -910,7 +976,7 @@ class MonitorController(
                 if (names.isEmpty()) return@withContext false
                 val result = appAccess(key, if (on) "allow" else "deny", names.joinToString(","))
                 // The system's own answer for the app, read again, is what the page shows.
-                runCatching { context.packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) }.getOrNull()?.let { info ->
+                accessPackage(pkg)?.let { info ->
                     val granted = com.ybblab.jiumi.data.Capabilities.granted(info) { true }.toSet()
                     editAccess { s ->
                         s.withPackage(info).withChange(key) { c ->
@@ -1338,7 +1404,9 @@ class MonitorController(
             if (grants.exitCode != 0) android.util.Log.w(TAG, "Wireless ADB optional grants exited with ${grants.exitCode}")
             val start = pairing.shell(probe.startCommand(probeConfiguration())) ?: return Problem.CONNECT
             if (start.exitCode != 0) {
-                android.util.Log.w(TAG, "Wireless ADB probe launch exited with ${start.exitCode}")
+                val detail = launchDetail(start.output)
+                android.util.Log.w(TAG, "Wireless ADB probe launch exited with ${start.exitCode}$detail")
+                note("wireless probe launch exit=${start.exitCode}$detail")
                 return Problem.START_COMMAND
             }
             launched()
@@ -1352,16 +1420,20 @@ class MonitorController(
     private suspend fun startOverNetwork(launched: () -> Unit): Problem? {
         val previousCheck = networkCheck.value
         var launchExitCode = 0
+        var launchOutput = ""
         val result = try {
             networkAdb.use { shell ->
                 val grants = shell.shell(ownPermissionsCommand())
                 if (grants.exitCode != 0) android.util.Log.w(TAG, "Network ADB optional grants exited with ${grants.exitCode}")
-                launchExitCode = shell.shell(probe.startCommand(probeConfiguration())).exitCode
+                val started = shell.shell(probe.startCommand(probeConfiguration()))
+                launchExitCode = started.exitCode
+                launchOutput = started.output
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Network ADB could not start the monitor", error)
+            note("network ADB launch error", error)
             return Problem.START
         }
         if (!previousCheck.pending && access.method.value == AccessMethod.NETWORK) {
@@ -1371,7 +1443,9 @@ class MonitorController(
             is NetworkAdb.Result.Ready -> {
                 networkAdb.rememberPort(result.port)
                 if (launchExitCode != 0) {
-                    android.util.Log.w(TAG, "Network ADB probe launch exited with $launchExitCode")
+                    val detail = launchDetail(launchOutput)
+                    android.util.Log.w(TAG, "Network ADB probe launch exited with $launchExitCode$detail")
+                    note("network probe launch exit=$launchExitCode$detail")
                     return Problem.START_COMMAND
                 }
                 launched()
@@ -1385,8 +1459,11 @@ class MonitorController(
     }
 
     private suspend fun startOverRoot(launched: () -> Unit): Problem? {
-        val command = ownPermissionsCommand() + "\n" + probe.startCommand(probeConfiguration())
-        if (!access.root.shell(command, PROBE_SHELL_MS)) return Problem.START
+        val command = ownPermissionsCommand() + "\n" + probe.startCommand(probeConfiguration(), stopWhenDeveloperOff = false)
+        if (!access.root.shell(command, PROBE_SHELL_MS)) {
+            access.root.lastDiagnostic?.let { note("root launch failed: $it") }
+            return Problem.START
+        }
         launched()
         return waitForProbe()
     }
@@ -1396,9 +1473,14 @@ class MonitorController(
         return manageLock.withLock {
             try {
                 when (val identity = shizuku.shell("id -u", PROBE_SHELL_MS)) {
-                    is ShizukuShell.Result.Failed -> return@withLock identity.reason.startProblem(Problem.SHIZUKU_SHELL)
+                    is ShizukuShell.Result.Failed -> {
+                        shizuku.lastDiagnostic?.let { note("shizuku identity failed (${identity.reason}): $it") }
+                        return@withLock identity.reason.startProblem(Problem.SHIZUKU_SHELL)
+                    }
                     is ShizukuShell.Result.Completed -> if (identity.exitCode != 0 || identity.output.trim() != "2000") {
-                        android.util.Log.w(SHIZUKU_TAG, "Shell identity check failed (exit=${identity.exitCode})")
+                        val detail = launchDetail(identity.output)
+                        android.util.Log.w(SHIZUKU_TAG, "Shell identity check failed (exit=${identity.exitCode})$detail")
+                        note("shizuku shell identity exit=${identity.exitCode}$detail")
                         return@withLock Problem.SHIZUKU_SHELL
                     }
                 }
@@ -1409,10 +1491,16 @@ class MonitorController(
                         android.util.Log.w(SHIZUKU_TAG, "Optional grants exited with ${grants.exitCode}")
                     }
                 }
-                when (val start = shizuku.shell(probe.startCommand(probeConfiguration()), START_TIMEOUT_MS)) {
-                    is ShizukuShell.Result.Failed -> return@withLock start.reason.startProblem(Problem.START_COMMAND)
+                val stopWhenDeveloperOff = !shizuku.state.value.root
+                when (val start = shizuku.shell(probe.startCommand(probeConfiguration(), stopWhenDeveloperOff), START_TIMEOUT_MS)) {
+                    is ShizukuShell.Result.Failed -> {
+                        shizuku.lastDiagnostic?.let { note("shizuku probe launch failed (${start.reason}): $it") }
+                        return@withLock start.reason.startProblem(Problem.START_COMMAND)
+                    }
                     is ShizukuShell.Result.Completed -> if (start.exitCode != 0) {
-                        android.util.Log.w(SHIZUKU_TAG, "Probe launch exited with ${start.exitCode}")
+                        val detail = launchDetail(start.output)
+                        android.util.Log.w(SHIZUKU_TAG, "Probe launch exited with ${start.exitCode}$detail")
+                        note("shizuku probe launch exit=${start.exitCode}$detail")
                         return@withLock Problem.START_COMMAND
                     }
                 }
@@ -1424,6 +1512,11 @@ class MonitorController(
                 shizuku.release()
             }
         }
+    }
+
+    private fun launchDetail(output: String): String {
+        val compact = output.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" | ").take(500)
+        return if (compact.isEmpty()) "" else " output=$compact"
     }
 
     private suspend fun waitForProbe(): Problem? =
@@ -1446,6 +1539,7 @@ class MonitorController(
         scope.launch(Dispatchers.IO) {
             try {
                 access.root.authorize()
+                if (!access.root.ready) access.root.lastDiagnostic?.let { note("root authorize failed: $it") }
             } finally {
                 checkGate.endRoot()
             }
@@ -2063,6 +2157,14 @@ class MonitorController(
         const val KEPT_REPORTS = 4
         const val LIVE_CARD_EVERY_MS = 60_000L
         const val TAG = "JiumiSync"
+        /** Access reads that give up after [ACCESS_READ_TIMEOUT_MS]; changes run to their end. */
+        val ACCESS_READS = setOf("permissions", "network", "ops")
+        /** Well past what one app's read takes, a few platform commands, even on a slow phone. */
+        const val ACCESS_READ_TIMEOUT_MS = 20_000L
+        /** The lists across every app run a few dozen platform commands. */
+        const val CAPABILITIES_TIMEOUT_MS = 45_000L
+        /** The lock an access read reports when the monitor did not answer in time; the pages offer to try again. */
+        const val ACCESS_TIMEOUT = "timeout"
         const val MONITOR_LOG = "monitor.log"
         const val SHIZUKU_TAG = "JiumiShizuku"
         const val KEY_SPOOL_MB = "spool_limit_mb"
